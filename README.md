@@ -33,3 +33,6 @@ The existing backend's create handler does not persist hidden/featured flags, so
 
 ## Safety
 This app is aimed at the real store, so confirmed save operations are intended to publish changes to the real store. Test with staging first. No demo data, no production mutations during source generation, and no migration of the existing website.
+
+## 0.2 development update
+Version 0.1 compiled and user reported successful login and reading live store data. Version 0.2 adds bottom navigation, category filters, duplicate/delete with confirmation, voice dictation and simple text fill (not AI), large photo preparation on Android 9+, a provisional launcher icon, paid-order reports, and order status/tracking/notes editing. No live store mutations performed in development. Bundle discount controls remain unavailable until server support is verified. Biometric session storage, real AI, background notifications, stable signing and update delivery remain release gates. The debug build signing key is not stable between CI runners; installing over a previous debug build may fail. Test before distributing.

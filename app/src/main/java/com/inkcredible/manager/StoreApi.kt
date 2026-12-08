@@ -28,14 +28,12 @@ class StoreApi {
     suspend fun products() = request("GET", "/api/catalog?includeHidden=1").getJSONArray("products").objects()
     suspend fun orders() = request("GET", "/api/orders").getJSONArray("orders").objects()
     suspend fun saveProduct(id: String?, fields: JSONObject): JSONObject = request(if (id == null) "POST" else "PATCH", if (id == null) "/api/catalog/products" else "/api/catalog/products/${Uri.encode(id)}", fields).getJSONObject("product")
+    suspend fun patchOrder(id: String, fields: JSONObject) = request("PATCH", "/api/orders/${Uri.encode(id)}", fields).getJSONObject("order")
+    suspend fun deleteProduct(id: String) { request("DELETE", "/api/catalog/products/${Uri.encode(id)}") }
     suspend fun announcement(): JSONObject = request("GET", "/api/store-settings").getJSONObject("settings").getJSONObject("announcement")
     suspend fun saveAnnouncement(enabled: Boolean, message: String) = request("PATCH", "/api/admin/store-settings", JSONObject().put("announcement", JSONObject().put("enabled", enabled).put("message", message)))
     suspend fun upload(resolver: ContentResolver, uri: Uri): String = withContext(Dispatchers.IO) {
-        val bytes = resolver.openInputStream(uri)?.use { input ->
-            val output = ByteArrayOutputStream(); val buffer = ByteArray(8192)
-            while (true) { val n = input.read(buffer); if (n < 0) break; require(output.size() + n <= MAX_PHOTO) { "Photo is larger than 8 MB. Choose a smaller photo." }; output.write(buffer, 0, n) }
-            output.toByteArray()
-        } ?: error("Cannot open photo")
+        val bytes = preparePhoto(resolver, uri)
         val mime = when {
             bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte() -> "image/jpeg"
             bytes.size >= 8 && bytes.copyOfRange(0,8).contentEquals(byteArrayOf(0x89.toByte(),80,78,71,13,10,26,10)) -> "image/png"
@@ -60,7 +58,7 @@ class StoreApi {
             val json = runCatching { JSONObject(raw) }.getOrNull()
             if (response.code == 401 && auth) { logout(); throw SessionExpired() }
             if (!response.isSuccessful) throw IllegalStateException(json?.optString("error")?.takeIf { it.isNotBlank() }?.replace('_',' ') ?: "Store request failed (${response.code})")
-            return json ?: error("The store did not return valid data.")
+            return json ?: if (response.code == 204) JSONObject() else error("The store did not return valid data.")
         }
     }
 }

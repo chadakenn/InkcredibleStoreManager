@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,15 +50,24 @@ fun StoreManager(api: StoreApi) {
     var products by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var orders by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var duplicate by remember { mutableStateOf(false) }
+    var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
-    fun clearSession() { api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; announcement=null; screen="Home" }
+    fun clearSession() { api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; screen="Home" }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
         scope.launch { try { action() } catch(e: CancellationException) { throw e } catch(e: SessionExpired) { clearSession(); message=e.message.orEmpty() } catch(e: Exception) { message=e.message ?: "Could not reach the store." } finally { busy=false } }
     }
-    fun open(name: String) { when(name) { "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; else -> { screen=name; message="" } } }
-    Scaffold(topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), horizontalArrangement=Arrangement.SpaceBetween) { Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) TextButton(onClick={ clearSession(); message="" },enabled=!busy){Text("Sign out")} } } }) { pad ->
+    fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; else -> { screen=name; message="" } } }
+    BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
+    Scaffold(bottomBar={
+        if(user!=null) NavigationBar {
+            listOf("Home" to "⌂","Products" to "▦","Orders" to "▤","Sales" to "$").forEach { (tab,symbol) ->
+                NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Text(symbol,style=MaterialTheme.typography.titleLarge)}, label={Text(tab)})
+            }
+        }
+    }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), horizontalArrangement=Arrangement.SpaceBetween) { Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) TextButton(onClick={ clearSession(); message="" },enabled=!busy){Text("Sign out")} } } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
@@ -75,37 +86,65 @@ fun StoreManager(api: StoreApi) {
                     "Home" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Hey, ${user}!",style=MaterialTheme.typography.headlineMedium)
                         Text("What would you like to do today?")
-                        Button(onClick={editing=null;open("Edit")},enabled=!busy,modifier=Modifier.fillMaxWidth().height(88.dp)){Text("+ Add a new product",style=MaterialTheme.typography.titleLarge)}
-                        listOf("Products" to "My products • Edit, stock, hide", "Orders" to "Orders • View customer orders", "Announcement" to "Website announcement").forEach { (key,label) -> OutlinedButton(onClick={open(key)},enabled=!busy,modifier=Modifier.fillMaxWidth().height(68.dp)){Text(label)} }
+                        Button(onClick={editing=null;duplicate=false;open("Edit")},enabled=!busy,modifier=Modifier.fillMaxWidth().height(88.dp)){Text("+ Add a new product",style=MaterialTheme.typography.titleLarge)}
+                        listOf("Products" to "My products • Edit, stock, hide", "Orders" to "Orders • Manage and ship", "Sales" to "Sales overview • Paid orders", "Announcement" to "Website announcement", "Specials" to "Sales & specials • Setup status").forEach { (key,label) -> OutlinedButton(onClick={open(key)},enabled=!busy,modifier=Modifier.fillMaxWidth().height(68.dp)){Text(label)} }
                         Text("Development build • Live store connection • Review changes before saving",style=MaterialTheme.typography.labelSmall)
                     }
                     "Products" -> {
                         var search by remember { mutableStateOf("") }
+                        var filter by remember { mutableStateOf("All") }
+                        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("All")+categories) { c -> FilterChip(selected=filter==c,onClick={filter=c},label={Text(c)}) } }
                         OutlinedTextField(search,{search=it},label={Text("Find a product")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                         TextButton(onClick={open("Products")},enabled=!busy){Text("Refresh")}
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.weight(1f)) {
-                            items(products.filter { it.optString("name").contains(search,true) || it.optString("category").contains(search,true) },key={it.getString("id")}) { p ->
-                                Card(onClick={editing=p;open("Edit")},enabled=!busy) { Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            items(products.filter { (filter=="All" || it.optString("category")==filter) && (it.optString("name").contains(search,true) || it.optString("category").contains(search,true)) },key={it.getString("id")}) { p ->
+                                Card(onClick={editing=p;duplicate=false;open("Edit")},enabled=!busy) { Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                     AsyncImage(model=imageAddress(p.optString("imageUrl")),contentDescription=null,modifier=Modifier.size(72.dp),contentScale=ContentScale.Crop)
                                     Column { Text(p.optString("name"),style=MaterialTheme.typography.titleMedium); Text("${p.optString("category")} • ${money(p.optDouble("price",0.0))}"); Text(if(p.optBoolean("hidden")) "Hidden" else if(p.isNull("inventoryQuantity")) "Made to order" else "Stock: ${p.optInt("inventoryQuantity")}") }
                                 } }
                             }
                         }
                     }
-                    "Edit" -> ProductEditor(editing,busy) { fields,photo -> perform {
-                        if(photo!=null) fields.put("imageUrl",api.upload(resolver,photo))
-                        api.saveProduct(editing?.getString("id"),fields)
-                        screen="Home"; editing=null; message="Product saved to the website."
-                    } }
+                    "Edit" -> {
+                        val p=editing
+                        key(p?.optString("id"),duplicate) {
+                            ProductEditor(p,busy,duplicate,onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
+                                if(photo!=null) fields.put("imageUrl",api.upload(resolver,photo))
+                                else if(duplicate && p!=null) p.optString("imageUrl").takeIf { it.isNotBlank() }?.let { fields.put("imageUrl",it) }
+                                if(duplicate && p!=null) {
+                                    p.optJSONArray("optionGroups")?.let{fields.put("optionGroups",it)}
+                                    if(fields.optString("category")=="Stickers") {
+                                        p.optJSONArray("stickerCategories")?.let{fields.put("stickerCategories",it)}
+                                        if(p.has("stickerClean")) fields.put("stickerClean",p.optBoolean("stickerClean"))
+                                    }
+                                }
+                                api.saveProduct(if(duplicate)null else p?.getString("id"),fields)
+                                screen="Home"; editing=null; duplicate=false; message="Product saved to the website."
+                            } }
+                        }
+                    }
+                    "Sales" -> SalesScreen(orders,busy){open("Sales")}
+                    "Specials" -> Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Text("Sales & specials",style=MaterialTheme.typography.headlineMedium)
+                        Text("Bundle discounts are not connected yet. The website must apply the same complete-bundle rules in the cart and checkout before this feature can be enabled.")
+                        OutlinedButton(onClick={open("Announcement")},enabled=!busy){Text("Manage announcement banner")}
+                    }
+                    "OrderDetail" -> selectedOrder?.let { order ->
+                        OrderEditor(order,busy) { fields -> perform {
+                            val saved=api.patchOrder(order.getString("id"),fields)
+                            orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
+                            selectedOrder=null; screen="Orders";message="Order updated."
+                        } }
+                    }
                     "Orders" -> {
                         Text("Orders",style=MaterialTheme.typography.headlineMedium)
                         TextButton(onClick={open("Orders")},enabled=!busy){Text("Refresh")}
                         if(orders.isEmpty()) Text("No orders returned.")
                         LazyColumn(modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) { items(orders,key={it.getString("id")}) { order ->
-                            Card { Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Card(onClick={selectedOrder=order;open("OrderDetail")},enabled=!busy) { Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                 Text(order.optString("displayCode",order.getString("id")),style=MaterialTheme.typography.titleMedium)
                                 Text("${order.optJSONObject("customer")?.optString("name").orEmpty()} • ${money(order.optDouble("total",0.0))}")
-                                Text("${order.optString("status").replace('_',' ')} • ${if(order.optBoolean("paid")) "Paid" else "Payment not confirmed"}")
+                                Text("${order.optString("status").replace('_',' ')} • ${if(isPaid(order)) "Paid" else "Payment not confirmed"}")
                                 order.optJSONArray("items")?.objects()?.forEach { Text("${it.optInt("qty")} × ${it.optString("name")}") }
                             } }
                         } }
@@ -125,23 +164,28 @@ fun StoreManager(api: StoreApi) {
 }
 
 @Composable
-private fun ProductEditor(p: JSONObject?,busy: Boolean,onSave:(JSONObject,Uri?)->Unit) {
+private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onDuplicate:()->Unit,onDelete:()->Unit,onSave:(JSONObject,Uri?)->Unit) {
     val context=LocalContext.current
-    var name by remember { mutableStateOf(p?.optString("name").orEmpty()) }
+    var name by remember { mutableStateOf(p?.optString("name").orEmpty()+if(duplicate)" (copy)" else "") }
     var price by remember { mutableStateOf(p?.optDouble("price")?.toString().orEmpty()) }
     var category by remember { mutableStateOf(p?.optString("category")?:"Pens") }
     var quantity by remember { mutableStateOf(if(p==null||p.isNull("inventoryQuantity")) "" else p.optInt("inventoryQuantity").toString()) }
     var description by remember { mutableStateOf(p?.optString("description").orEmpty()) }
     var tagline by remember { mutableStateOf(p?.optString("tagline").orEmpty()) }
-    var hidden by remember { mutableStateOf(p?.optBoolean("hidden")?:false) }
+    var hidden by remember { mutableStateOf(!duplicate && (p?.optBoolean("hidden")?:false)) }
     var featured by remember { mutableStateOf(p?.optBoolean("featured")?:false) }
     var photo by remember { mutableStateOf<Uri?>(null) }; var cameraUri by remember { mutableStateOf<Uri?>(null) }
     var confirm by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var photoError by remember { mutableStateOf("") }
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){ if(it!=null)photo=it }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ if(it)photo=cameraUri }
-    val valid=name.isNotBlank()&&name.length<=120&&price.toDoubleOrNull()?.let { it.isFinite()&&it>=0&&it<=100000 }==true&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(p!=null||photo!=null)
+    var deleteConfirm by remember { mutableStateOf(false) }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if(!spoken.isNullOrBlank()) description=spoken
+    }
+    val valid=name.isNotBlank()&&name.length<=120&&price.toDoubleOrNull()?.let { it.isFinite()&&it>=0&&it<=100000 }==true&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(photo!=null || (p!=null && (!duplicate || p.optString("imageUrl").isNotBlank())))
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
+        Text(if(duplicate)"Duplicate product" else if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
         AsyncImage(model=photo?:imageAddress(p?.optString("imageUrl").orEmpty()),contentDescription="Product photo preview",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Button(onClick={ try { photoError=""; val dir=File(context.cacheDir,"camera").apply{mkdirs()}; val file=File.createTempFile("product-",".jpg",dir); cameraUri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file); camera.launch(cameraUri!!) } catch(e:Exception){photoError="Could not open camera. Choose a photo instead."} },enabled=!busy&&android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)!=null){Text("Take photo")}
@@ -154,7 +198,17 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,onSave:(JSONObject,Uri?)-
         OutlinedTextField(quantity,{quantity=it},label={Text("Stock quantity (blank = made to order)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(tagline,{tagline=it},label={Text("Short tagline (optional)")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(description,{description=it},label={Text("Description")},modifier=Modifier.fillMaxWidth(),enabled=!busy,minLines=3)
-        if(p!=null) {
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick={
+                try { voice.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"Describe your product")) }
+                catch(e:Exception){photoError="Voice typing is not available on this device."}
+            },enabled=!busy){Text("Dictate description")}
+            OutlinedButton(onClick={if(description.isBlank())description=name.trim(); if(tagline.isBlank())tagline=category},enabled=!busy&&name.isNotBlank()){Text("Fill draft")}
+        }
+        Text("Fill draft uses your text, not AI photo analysis.",style=MaterialTheme.typography.bodySmall)
+        if(p!=null && !duplicate) {
+            OutlinedButton(onClick=onDuplicate,enabled=!busy){Text("Duplicate listing")}
+            TextButton(onClick={deleteConfirm=true},enabled=!busy){Text("Delete product",color=MaterialTheme.colorScheme.error)}
             Row { Switch(hidden,{hidden=it},enabled=!busy); Text("Hide from website",Modifier.padding(12.dp)) }
             Row { Switch(featured,{featured=it},enabled=!busy); Text("Feature on homepage",Modifier.padding(12.dp)) }
         } else Text("New products are published visibly. You can hide or feature them afterward.",style=MaterialTheme.typography.bodySmall)
@@ -162,5 +216,6 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,onSave:(JSONObject,Uri?)-
         if(!valid) Text("Add a name, valid price, quantity if needed, and a photo for new products.",style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(20.dp))
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).put("inventoryQuantity",quantity.toIntOrNull()?:JSONObject.NULL).put("tagline",tagline).put("description",description); if(p!=null) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if(deleteConfirm) AlertDialog(onDismissRequest={deleteConfirm=false},title={Text("Permanently delete product?")},text={Text("This removes the listing from the live store. Use Hide instead if you may want it back.")},confirmButton={TextButton(onClick={deleteConfirm=false;onDelete()}){Text("Delete",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text("Cancel")}})
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).put("inventoryQuantity",quantity.toIntOrNull()?:JSONObject.NULL).put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
