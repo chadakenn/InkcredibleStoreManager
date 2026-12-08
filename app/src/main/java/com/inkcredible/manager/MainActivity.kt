@@ -264,7 +264,7 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         if(!valid) Text("Add a name, valid price, quantity if needed, and a photo for new products.",style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(20.dp))
     }
-    if(aiConfirm) AlertDialog(onDismissRequest={aiConfirm=false},title={Text("Create an AI listing draft?")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text("A smaller copy of the selected product photo and these notes will be sent to the store's configured AI provider. Your original photo is unchanged. Review the suggestions before publishing.");OutlinedTextField(aiNotes,{if(it.length<=500)aiNotes=it},label={Text("Optional product details")})}},confirmButton={TextButton(onClick={
+    if(aiConfirm) AlertDialog(onDismissRequest={aiConfirm=false},title={Text("Create an AI listing draft?")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text("A smaller copy of the product photo and notes will be sent to Google Gemini. Google may use free-tier submissions to improve its products. Use only nonconfidential product photos, never customer photos or personal information. Your original photo is unchanged.");OutlinedTextField(aiNotes,{if(it.length<=500)aiNotes=it},label={Text("Optional product details")})}},confirmButton={TextButton(onClick={
         aiConfirm=false
         val selected=photo
         if(selected!=null){aiBusy=true;aiMessage="";scope.launch{
