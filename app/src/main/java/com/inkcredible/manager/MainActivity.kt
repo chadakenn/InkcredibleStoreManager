@@ -62,14 +62,15 @@ fun StoreManager(api: StoreApi) {
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var duplicate by remember { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
+    var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
-    fun clearSession() { vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; screen="Home" }
+    fun clearSession() { vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; specialRules=emptyList(); screen="Home" }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
         scope.launch { try { action() } catch(e: CancellationException) { throw e } catch(e: SessionExpired) { clearSession(); message=e.message.orEmpty() } catch(e: Exception) { message=e.message ?: "Could not reach the store." } finally { busy=false } }
     }
-    fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; else -> { screen=name; message="" } } }
+    fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; "Specials" -> perform { specialRules=api.specials(); screen=name }; else -> { screen=name; message="" } } }
     BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
     Scaffold(bottomBar={
         if(user!=null) NavigationBar {
@@ -150,10 +151,8 @@ fun StoreManager(api: StoreApi) {
                         }
                     }
                     "Sales" -> SalesScreen(orders,busy){open("Sales")}
-                    "Specials" -> Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Text("Sales & specials",style=MaterialTheme.typography.headlineMedium)
-                        Text("Bundle discounts are not connected yet. The website must apply the same complete-bundle rules in the cart and checkout before this feature can be enabled.")
-                        OutlinedButton(onClick={open("Announcement")},enabled=!busy){Text("Manage announcement banner")}
+                    "Specials" -> key(specialRules) {
+                        SpecialsScreen(specialRules,busy,onSave={rules->perform{specialRules=api.saveSpecials(rules);message="Specials saved to the live store."}},onAnnouncement={open("Announcement")})
                     }
                     "OrderDetail" -> selectedOrder?.let { order ->
                         OrderEditor(order,busy) { fields -> perform {
