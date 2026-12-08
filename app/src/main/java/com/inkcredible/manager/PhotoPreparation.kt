@@ -21,7 +21,7 @@ internal fun preparePhoto(resolver:ContentResolver,uri:Uri):ByteArray {
         val gif=original.size>=6 && String(original,0,6,Charsets.US_ASCII) in listOf("GIF87a","GIF89a")
         if(jpeg||png||webp||gif)return original
     }
-    require(Build.VERSION.SDK_INT>=28){"Choose a supported image under 8 MB on this Android version."}
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw IllegalArgumentException("Choose a supported image under 8 MB on this Android version.")
     val source=ImageDecoder.createSource(resolver,uri)
     val bitmap=ImageDecoder.decodeBitmap(source){decoder,info,_ ->
         require(!info.isAnimated){"Choose an animated image smaller than 8 MB."}
