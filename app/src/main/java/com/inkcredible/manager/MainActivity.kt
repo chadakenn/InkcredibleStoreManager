@@ -54,6 +54,9 @@ fun StoreManager(api: StoreApi) {
     var savedLogin by remember { mutableStateOf(vault.hasSession()) }
     var biometricMessage by remember { mutableStateOf("") }
     var settings by remember { mutableStateOf(false) }
+    val push=remember { OrderPush(activity) }
+    var pushEnabled by remember { mutableStateOf(push.enabled()) }
+    var pushMessage by remember { mutableStateOf("") }
     var screen by remember { mutableStateOf("Home") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -70,6 +73,23 @@ fun StoreManager(api: StoreApi) {
         busy=true; message=""
         scope.launch { try { action() } catch(e: CancellationException) { throw e } catch(e: SessionExpired) { clearSession(); message=e.message.orEmpty() } catch(e: Exception) { message=e.message ?: "Could not reach the store." } finally { busy=false } }
     }
+    fun enablePush() {
+        perform {
+            if(!push.configured()||!api.notificationAvailable())error("Push notifications are not configured yet.")
+            push.register(api)
+            pushEnabled=true;pushMessage="Order alerts enabled."
+        }
+    }
+    val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ granted->
+        if(granted)enablePush() else pushMessage="Allow notifications in Android settings to receive order alerts."
+    }
+    LaunchedEffect(user){
+        if(user!=null&&push.enabled()&&push.configured()){
+            try{push.register(api);pushEnabled=true}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){pushMessage="Order alerts could not refresh. Open Settings to retry."}
+        }
+    }
     fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; "Specials" -> perform { specialRules=api.specials(); screen=name }; else -> { screen=name; message="" } } }
     BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
     Scaffold(bottomBar={
@@ -80,7 +100,7 @@ fun StoreManager(api: StoreApi) {
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
-            if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version 0.3.0 development"); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(onClick={settings=false;clearSession();message=""}){Text("Sign out")}})
+            if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version 0.3.0 development"); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {

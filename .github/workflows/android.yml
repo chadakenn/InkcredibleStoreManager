@@ -5,6 +5,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      INKCREDIBLE_FIREBASE_APP_ID: ${{ vars.INKCREDIBLE_FIREBASE_APP_ID }}
+      INKCREDIBLE_FIREBASE_SENDER_ID: ${{ vars.INKCREDIBLE_FIREBASE_SENDER_ID }}
+      INKCREDIBLE_FIREBASE_API_KEY: ${{ vars.INKCREDIBLE_FIREBASE_API_KEY }}
+      INKCREDIBLE_FIREBASE_PROJECT_ID: ${{ vars.INKCREDIBLE_FIREBASE_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

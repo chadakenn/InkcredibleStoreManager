@@ -37,6 +37,9 @@ class StoreApi {
     suspend fun saveProduct(id: String?, fields: JSONObject): JSONObject = request(if (id == null) "POST" else "PATCH", if (id == null) "/api/catalog/products" else "/api/catalog/products/${Uri.encode(id)}", fields).getJSONObject("product")
     suspend fun patchOrder(id: String, fields: JSONObject) = request("PATCH", "/api/orders/${Uri.encode(id)}", fields).getJSONObject("order")
     suspend fun deleteProduct(id: String) { request("DELETE", "/api/catalog/products/${Uri.encode(id)}") }
+    suspend fun notificationAvailable():Boolean = request("GET","/api/admin/mobile-notifications").optBoolean("enabled")
+    suspend fun registerNotifications(deviceId:String,pushToken:String) { request("POST","/api/admin/mobile-notifications",JSONObject().put("deviceId",deviceId).put("token",pushToken)) }
+    suspend fun unregisterNotifications(deviceId:String) { request("DELETE","/api/admin/mobile-notifications/"+Uri.encode(deviceId)) }
     suspend fun specials(): List<JSONObject> {
         val settings=request("GET","/api/store-settings").getJSONObject("settings")
         return settings.optJSONArray("bundles")?.objects()?:error("Specials are not available on the store server yet.")
