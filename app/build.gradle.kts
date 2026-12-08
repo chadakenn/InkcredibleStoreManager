@@ -6,12 +6,12 @@ plugins {
 android {
     namespace = "com.inkcredible.manager"
     compileSdk = 35
-    defaultConfig { applicationId = "com.inkcredible.manager"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-dev" }
+    defaultConfig { applicationId = "com.inkcredible.manager"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "0.4.0" }
     defaultConfig {
         val firebase = mapOf("google_app_id" to "INKCREDIBLE_FIREBASE_APP_ID", "gcm_defaultSenderId" to "INKCREDIBLE_FIREBASE_SENDER_ID", "google_api_key" to "INKCREDIBLE_FIREBASE_API_KEY", "project_id" to "INKCREDIBLE_FIREBASE_PROJECT_ID")
         if(firebase.values.all { !System.getenv(it).isNullOrBlank() }) firebase.forEach { (resource, variable) -> resValue("string",resource,System.getenv(variable)) }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

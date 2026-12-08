@@ -49,10 +49,28 @@ jobs:
           "$tools/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$INKCREDIBLE_KEYSTORE" --ks-key-alias "$INKCREDIBLE_KEY_ALIAS" --ks-pass env:INKCREDIBLE_STORE_PASSWORD --key-pass env:INKCREDIBLE_KEY_PASSWORD --out InkcredibleStoreManager-release.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify --verbose --print-certs InkcredibleStoreManager-release.apk
+      - name: Generate immutable update bundle
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p update-bundle
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re, shutil
+          gradle=pathlib.Path('app/build.gradle.kts').read_text()
+          code=int(re.search(r'versionCode\s*=\s*(\d+)',gradle).group(1))
+          name=re.search(r'versionName\s*=\s*"([^"]+)"',gradle).group(1)
+          apk=pathlib.Path('InkcredibleStoreManager-release.apk')
+          sha=hashlib.sha256(apk.read_bytes()).hexdigest()
+          out=pathlib.Path('update-bundle')
+          shutil.copyfile(apk,out/f'inkcredible-{code}-{sha}.apk')
+          (out/'latest.json').write_text(json.dumps(dict(versionCode=code,versionName=name,sha256=sha,sizeBytes=apk.stat().st_size,notes='Inkcredible Store Manager '+name),indent=2)+'\n')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: InkcredibleStoreManager-signed-release
-          path: InkcredibleStoreManager-release.apk
+          path: |
+            InkcredibleStoreManager-release.apk
+            update-bundle/
       - name: Remove temporary key
         if: always()
         run: rm -f "$RUNNER_TEMP/inkcredible-release.jks"

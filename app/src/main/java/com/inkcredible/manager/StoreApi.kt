@@ -37,6 +37,39 @@ class StoreApi {
     suspend fun saveProduct(id: String?, fields: JSONObject): JSONObject = request(if (id == null) "POST" else "PATCH", if (id == null) "/api/catalog/products" else "/api/catalog/products/${Uri.encode(id)}", fields).getJSONObject("product")
     suspend fun patchOrder(id: String, fields: JSONObject) = request("PATCH", "/api/orders/${Uri.encode(id)}", fields).getJSONObject("order")
     suspend fun deleteProduct(id: String) { request("DELETE", "/api/catalog/products/${Uri.encode(id)}") }
+    suspend fun appUpdate(): AppUpdate? {
+        val json=request("GET","/api/admin/app-update")
+        if(!json.optBoolean("available"))return null
+        return AppUpdate(json.getInt("versionCode"),json.getString("versionName"),json.getString("sha256"),json.getLong("sizeBytes"),json.optString("notes")).also{it.validate()}
+    }
+    suspend fun downloadUpdate(update:AppUpdate,dir:java.io.File):java.io.File = withContext(Dispatchers.IO) {
+        update.validate()
+        require(update.versionCode>BuildConfig.VERSION_CODE){"Not a newer release."}
+        dir.mkdirs()
+        val file=java.io.File(dir,"inkcredible-update.apk")
+        val tmp=java.io.File(dir,"inkcredible-update.tmp")
+        file.delete();tmp.delete()
+        try{
+            val url=BASE.toHttpUrl().resolve("/api/admin/app-update/"+update.versionCode+"/"+update.sha256)?:error("Invalid update URL")
+            val request=Request.Builder().url(url).header("Authorization","Bearer "+(token?:error("Sign in again."))).build()
+            client.newCall(request).execute().use{r->
+                if(r.code==401){logout();throw SessionExpired()}
+                check(r.isSuccessful){"Update is unavailable. Check again."}
+                val body=r.body?:error("Empty update")
+                val length=body.contentLength()
+                check(length<0||length==update.sizeBytes){"Update size mismatch."}
+                val digest=java.security.MessageDigest.getInstance("SHA-256")
+                var count=0L
+                body.byteStream().use{input->tmp.outputStream().use{out->
+                    val buffer=ByteArray(65536)
+                    while(true){val n=input.read(buffer);if(n<0)break;count+=n;check(count<=update.sizeBytes){"Update exceeds expected size."};digest.update(buffer,0,n);out.write(buffer,0,n)}
+                }}
+                check(count==update.sizeBytes&&digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==update.sha256){"Update verification failed."}
+            }
+            check(tmp.renameTo(file)){"Could not save verified update."}
+            file
+        }finally{tmp.delete()}
+    }
     suspend fun notificationAvailable():Boolean = request("GET","/api/admin/mobile-notifications").optBoolean("enabled")
     suspend fun registerNotifications(deviceId:String,pushToken:String) { request("POST","/api/admin/mobile-notifications",JSONObject().put("deviceId",deviceId).put("token",pushToken)) }
     suspend fun unregisterNotifications(deviceId:String) { request("DELETE","/api/admin/mobile-notifications/"+Uri.encode(deviceId)) }
