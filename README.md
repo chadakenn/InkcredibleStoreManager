@@ -39,3 +39,6 @@ Version 0.1 compiled and user reported successful login and reading live store d
 
 ## Official branding
 The original owner-provided Inkcredible cat and script wordmark is bundled locally as a transparent PNG. It appears on the login screen and authenticated header. The launcher uses the same logo on a black adaptive icon with safe padding. Inkcredible Graphics is a separate brand and is not used in this app.
+
+## 0.3 development update
+Compact dashboard, standard Material navigation icons, Settings, opt-in strong biometric encrypted session unlock. The password is never stored; only the existing server's expiring bearer token is stored under an Android Keystore key that requires biometric authentication on each decrypt. Sign out clears the stored key and token; the server validates the session on unlock. Session unlock is not a permanent login and does not renew the existing 12-hour server expiry. Device testing remains required. No backend changes.

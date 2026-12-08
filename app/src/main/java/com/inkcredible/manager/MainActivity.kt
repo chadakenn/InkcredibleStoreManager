@@ -2,7 +2,9 @@ package com.inkcredible.manager
 
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +36,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val api = StoreApi()
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFFF3A9E1),onPrimary=Color(0xFF32132F),background=Color(0xFF17121F),surface=Color(0xFF211A2B))) { StoreManager(api) } } }
 }
@@ -45,8 +47,13 @@ private val categories = listOf("Pens","Stickers","Car Freshies","Canvas","Custo
 @Composable
 fun StoreManager(api: StoreApi) {
     val scope=rememberCoroutineScope()
-    val resolver=LocalContext.current.contentResolver
+    val activity=LocalContext.current as FragmentActivity
+    val vault=remember { SessionVault(activity) }
+    val resolver=activity.contentResolver
     var user by remember { mutableStateOf<String?>(null) }
+    var savedLogin by remember { mutableStateOf(vault.hasSession()) }
+    var biometricMessage by remember { mutableStateOf("") }
+    var settings by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf("Home") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -56,7 +63,7 @@ fun StoreManager(api: StoreApi) {
     var duplicate by remember { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
-    fun clearSession() { api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; screen="Home" }
+    fun clearSession() { vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; screen="Home" }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
@@ -66,16 +73,18 @@ fun StoreManager(api: StoreApi) {
     BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
     Scaffold(bottomBar={
         if(user!=null) NavigationBar {
-            listOf("Home" to "⌂","Products" to "▦","Orders" to "▤","Sales" to "$").forEach { (tab,symbol) ->
-                NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Text(symbol,style=MaterialTheme.typography.titleLarge)}, label={Text(tab)})
+            listOf("Home" to Icons.Default.Home,"Products" to Icons.Default.List,"Orders" to Icons.Default.ShoppingCart,"Sales" to Icons.Default.Info).forEach { (tab,symbol) ->
+                NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Icon(symbol,contentDescription=null)}, label={Text(tab)})
             }
         }
-    }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(64.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) TextButton(onClick={ clearSession(); message="" },enabled=!busy){Text("Sign out")} } } }) { pad ->
+    }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
+            if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version 0.3.0 development"); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(onClick={settings=false;clearSession();message=""}){Text("Sign out")}})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {
                 var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
+                var rememberLogin by remember { mutableStateOf(false) }
                 Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.fillMaxWidth().height(136.dp).padding(vertical=8.dp),contentScale=ContentScale.Fit)
                 Text("Store Manager",style=MaterialTheme.typography.headlineMedium)
                 Text("Built for Kellie. Because she’s the boss. 👑",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=8.dp))
@@ -83,15 +92,28 @@ fun StoreManager(api: StoreApi) {
                 Text("Sign in with your existing store account.",Modifier.padding(vertical=12.dp))
                 OutlinedTextField(username,{username=it},label={Text("Username")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!busy)
                 OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
-                Button(onClick={ val entered=password; password=""; perform { user=api.login(username,entered); screen="Home" } },enabled=!busy&&username.isNotBlank()&&password.isNotBlank(),modifier=Modifier.fillMaxWidth().padding(top=16.dp).height(56.dp)){Text("Sign in")}
+                if(vault.available()) Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberLogin,{rememberLogin=it},enabled=!busy);Text("Enable fingerprint login")}
+                Button(onClick={ val entered=password; password=""; perform { user=api.login(username,entered); screen="Home"; if(rememberLogin) api.sessionToken()?.let{ token->vault.save(token,{savedLogin=true;message="Fingerprint login enabled."},{message=it})} else {vault.clear();savedLogin=false} } },enabled=!busy&&username.isNotBlank()&&password.isNotBlank(),modifier=Modifier.fillMaxWidth().padding(top=8.dp).height(56.dp)){Text("Sign in")}
+                if(savedLogin && vault.available()) OutlinedButton(onClick={vault.unlock({token->perform { user=api.resume(token);screen="Home" }},{message=it;savedLogin=vault.hasSession()})},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Unlock with fingerprint")}
             } else {
-                if(screen!="Home") TextButton(onClick={screen="Home";message=""},enabled=!busy){Text("‹ Home")}
+                if(screen !in listOf("Home","Products","Orders","Sales")) TextButton(onClick={screen=if(screen=="OrderDetail")"Orders" else "Home";message=""},enabled=!busy){Text("‹ Back")}
                 when(screen) {
                     "Home" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Hey, ${user}!",style=MaterialTheme.typography.headlineMedium)
                         Text("What would you like to do today?")
                         Button(onClick={editing=null;duplicate=false;open("Edit")},enabled=!busy,modifier=Modifier.fillMaxWidth().height(88.dp)){Text("+ Add a new product",style=MaterialTheme.typography.titleLarge)}
-                        listOf("Products" to "My products • Edit, stock, hide", "Orders" to "Orders • Manage and ship", "Sales" to "Sales overview • Paid orders", "Announcement" to "Website announcement", "Specials" to "Sales & specials • Setup status").forEach { (key,label) -> OutlinedButton(onClick={open(key)},enabled=!busy,modifier=Modifier.fillMaxWidth().height(68.dp)){Text(label)} }
+                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            DashboardTile("Products","Manage stock",Icons.Default.List,busy,Modifier.weight(1f)){open("Products")}
+                            DashboardTile("Orders","Manage & ship",Icons.Default.ShoppingCart,busy,Modifier.weight(1f)){open("Orders")}
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            DashboardTile("Sales","View revenue",Icons.Default.Info,busy,Modifier.weight(1f)){open("Sales")}
+                            DashboardTile("Specials","Discount setup",Icons.Default.Star,busy,Modifier.weight(1f)){open("Specials")}
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            DashboardTile("Announcement","Website banner",Icons.Default.Notifications,busy,Modifier.weight(1f)){open("Announcement")}
+                            DashboardTile("Settings","Login & account",Icons.Default.Settings,busy,Modifier.weight(1f)){settings=true}
+                        }
                         Text("Development build • Live store connection • Review changes before saving",style=MaterialTheme.typography.labelSmall)
                     }
                     "Products" -> {
@@ -163,6 +185,17 @@ fun StoreManager(api: StoreApi) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DashboardTile(title:String, subtitle:String, icon:androidx.compose.ui.graphics.vector.ImageVector,busy:Boolean,modifier:Modifier,onClick:()->Unit) {
+    Card(onClick=onClick,enabled=!busy,modifier=modifier.height(112.dp)) {
+        Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.Center) {
+            Icon(icon,contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(28.dp))
+            Text(title,style=MaterialTheme.typography.titleMedium)
+            Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

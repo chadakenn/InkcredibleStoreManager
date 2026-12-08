@@ -1,6 +1,7 @@
 package com.inkcredible.manager
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,16 +23,46 @@ fun SalesScreen(orders:List<JSONObject>,busy:Boolean,onRefresh:()->Unit) {
     val paid=orders.filter(::isPaid)
     fun date(o:JSONObject)=runCatching{Instant.parse(o.optString("createdAt")).atZone(zone).toLocalDate()}.getOrNull()
     fun total(rows:List<JSONObject>)=rows.sumOf{it.optDouble("total",0.0).takeIf{n->n.isFinite() && n>=0}?:0.0}
-    val daily=paid.filter{date(it)==today}
-    val week=paid.filter{date(it)?.let{d->!d.isBefore(today.minusDays(6)) && !d.isAfter(today)}==true}
-    val month=paid.filter{date(it)?.let{d->d.year==today.year && d.month==today.month}==true}
+    var selected by remember { mutableStateOf("This month") }
+    val periods=listOf("Today","7 days","This month","All time")
+    val selectedRows=paid.filter{ o ->
+        val d=date(o)
+        when(selected){
+            "Today"->d==today
+            "7 days"->d!=null&&!d.isBefore(today.minusDays(6))&&!d.isAfter(today)
+            "This month"->d!=null&&d.year==today.year&&d.month==today.month
+            else->true
+        }
+    }
+    val amount=total(selectedRows)
+    val days=if(selected=="Today")1 else if(selected=="This month")today.dayOfMonth else 7
+    val chartDays=(0 until days).map{today.minusDays((days-1-it).toLong())}
+    val bars=chartDays.map{d->total(paid.filter{date(it)==d})}
+    val peak=bars.maxOrNull()?.coerceAtLeast(1.0)?:1.0
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Sales overview",style=MaterialTheme.typography.headlineMedium)
-        Text("Paid order totals • Eastern time • Includes archived orders. Not net profit or refund-adjusted.")
-        listOf("Today" to daily,"Last 7 days" to week,"This month" to month,"All time" to paid).forEach{(label,rows)->
-            Card{Column(Modifier.fillMaxWidth().padding(16.dp)){Text(label);Text(usd(total(rows)),style=MaterialTheme.typography.headlineMedium);Text("${rows.size} paid orders")}}
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            items(periods.size){i->FilterChip(selected==periods[i],{selected=periods[i]},label={Text(periods[i])})}
         }
-        Text("New orders: ${orders.count{it.optString("status")=="new" && (it.isNull("archivedAt")||it.optString("archivedAt").isBlank())}}")
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+            Column(Modifier.fillMaxWidth().padding(18.dp)){
+                Text(selected);Text(usd(amount),style=MaterialTheme.typography.displaySmall)
+                Text("${selectedRows.size} paid ${if(selectedRows.size==1)"order" else "orders"}")
+            }
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Card(Modifier.weight(1f)){Column(Modifier.padding(12.dp)){Text("Average order");Text(usd(if(selectedRows.isEmpty())0.0 else amount/selectedRows.size),style=MaterialTheme.typography.titleLarge)}}
+            Card(Modifier.weight(1f)){Column(Modifier.padding(12.dp)){Text("New orders");Text(orders.count{it.optString("status")=="new"&&(it.isNull("archivedAt")||it.optString("archivedAt").isBlank())}.toString(),style=MaterialTheme.typography.titleLarge)}}
+        }
+        Card{Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(if(selected=="All time")"Last 7 days" else "Daily paid sales",style=MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth().height(110.dp),verticalAlignment=androidx.compose.ui.Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                bars.forEach{value->Box(Modifier.weight(1f).fillMaxHeight((value/peak).toFloat().coerceIn(0.025f,1f)).then(Modifier.background(MaterialTheme.colorScheme.primary,androidx.compose.foundation.shape.RoundedCornerShape(3.dp))))}
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(chartDays.first().toString().substring(5));Text(chartDays.last().toString().substring(5))}
+            if(bars.all{it==0.0})Text("No paid sales in this chart period.")
+        }}
+        Text("Eastern time • Includes archived paid orders. Totals are not profit or refund-adjusted.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick=onRefresh,enabled=!busy){Text("Refresh")}
     }
 }

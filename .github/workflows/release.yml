@@ -1,0 +1,54 @@
+name: Android signed release candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed:
+    runs-on: ubuntu-latest
+    env:
+      INKCREDIBLE_KEYSTORE_BASE64: ${{ secrets.INKCREDIBLE_KEYSTORE_BASE64 }}
+      INKCREDIBLE_STORE_PASSWORD: ${{ secrets.INKCREDIBLE_STORE_PASSWORD }}
+      INKCREDIBLE_KEY_ALIAS: ${{ secrets.INKCREDIBLE_KEY_ALIAS }}
+      INKCREDIBLE_KEY_PASSWORD: ${{ secrets.INKCREDIBLE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify signing configuration
+        shell: bash
+        run: |
+          set -eu
+          for key in INKCREDIBLE_KEYSTORE_BASE64 INKCREDIBLE_STORE_PASSWORD INKCREDIBLE_KEY_ALIAS INKCREDIBLE_KEY_PASSWORD; do
+            if [ -z "${!key:-}" ]; then echo "::error::Missing required signing secret: $key"; exit 1; fi
+          done
+          umask 077
+          printf '%s' "$INKCREDIBLE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/inkcredible-release.jks"
+          echo "INKCREDIBLE_KEYSTORE=$RUNNER_TEMP/inkcredible-release.jks" >> "$GITHUB_ENV"
+      - name: Ensure Android SDK 35 is available
+        run: |
+          test -d "$ANDROID_HOME"
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:lintRelease :app:assembleRelease
+      - name: Sign APK and verify signature
+        shell: bash
+        run: |
+          set -eu
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$INKCREDIBLE_KEYSTORE" --ks-key-alias "$INKCREDIBLE_KEY_ALIAS" --ks-pass env:INKCREDIBLE_STORE_PASSWORD --key-pass env:INKCREDIBLE_KEY_PASSWORD --out InkcredibleStoreManager-release.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs InkcredibleStoreManager-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkcredibleStoreManager-signed-release
+          path: InkcredibleStoreManager-release.apk
+      - name: Remove temporary key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/inkcredible-release.jks"

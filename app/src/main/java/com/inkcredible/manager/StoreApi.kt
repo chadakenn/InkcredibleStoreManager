@@ -20,6 +20,8 @@ class StoreApi {
         .retryOnConnectionFailure(false).build()
     @Volatile private var token: String? = null
     fun logout() { token = null }
+    fun sessionToken():String? = token
+    suspend fun resume(saved:String):String { token=saved; try { return request("GET","/api/admin/session").getJSONObject("user").getString("displayName") } catch(e:Exception){logout();throw e} }
     suspend fun login(username: String, password: String): String {
         val response = request("POST", "/api/admin/login", JSONObject().put("username", username.trim()).put("password", password), auth = false)
         token = response.getString("token").also { require(it.isNotBlank()) }
