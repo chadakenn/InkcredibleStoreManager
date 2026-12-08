@@ -63,6 +63,8 @@ fun StoreManager(api: StoreApi) {
             if(user==null) {
                 var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
                 Text("Store Manager",style=MaterialTheme.typography.headlineMedium)
+                Text("Built for Kellie. Because she’s the boss. 👑",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=8.dp))
+                Text("Chad: Technical Support",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Sign in with your existing store account.",Modifier.padding(vertical=12.dp))
                 OutlinedTextField(username,{username=it},label={Text("Username")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!busy)
                 OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
