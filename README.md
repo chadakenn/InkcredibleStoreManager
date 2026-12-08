@@ -42,3 +42,6 @@ The original owner-provided Inkcredible cat and script wordmark is bundled local
 
 ## 0.3 development update
 Compact dashboard, standard Material navigation icons, Settings, opt-in strong biometric encrypted session unlock. The password is never stored; only the existing server's expiring bearer token is stored under an Android Keystore key that requires biometric authentication on each decrypt. Sign out clears the stored key and token; the server validates the session on unlock. Session unlock is not a permanent login and does not renew the existing 12-hour server expiry. Device testing remains required. No backend changes.
+
+### AI listing draft integration
+The product editor supports an explicitly approved photo analysis request and a separate preview before applying suggested text. Requires the website listing-draft endpoint and server-side OpenAI key/model configuration. No API key is embedded in Android; no automatic publication, pricing, inventory, or artwork alteration. The analysis image is a reduced JPEG copy, which can lose orientation metadata; original upload remains separate.

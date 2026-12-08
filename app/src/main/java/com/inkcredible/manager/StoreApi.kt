@@ -27,6 +27,11 @@ class StoreApi {
         token = response.getString("token").also { require(it.isNotBlank()) }
         return response.getJSONObject("user").optString("displayName", username)
     }
+    suspend fun aiAvailable():Boolean = request("GET","/api/admin/listing-draft").optBoolean("enabled")
+    suspend fun aiDraft(resolver:ContentResolver,uri:Uri,notes:String):JSONObject {
+        val image=withContext(Dispatchers.IO){prepareAnalysisPhoto(resolver,uri)}
+        return request("POST","/api/admin/listing-draft",JSONObject().put("imageBase64",image).put("notes",notes.take(500))).getJSONObject("draft")
+    }
     suspend fun products() = request("GET", "/api/catalog?includeHidden=1").getJSONArray("products").objects()
     suspend fun orders() = request("GET", "/api/orders").getJSONArray("orders").objects()
     suspend fun saveProduct(id: String?, fields: JSONObject): JSONObject = request(if (id == null) "POST" else "PATCH", if (id == null) "/api/catalog/products" else "/api/catalog/products/${Uri.encode(id)}", fields).getJSONObject("product")

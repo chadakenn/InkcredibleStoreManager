@@ -134,7 +134,7 @@ fun StoreManager(api: StoreApi) {
                     "Edit" -> {
                         val p=editing
                         key(p?.optString("id"),duplicate) {
-                            ProductEditor(p,busy,duplicate,onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
+                            ProductEditor(p,busy,duplicate,onAiDraft={uri,notes->if(!api.aiAvailable()) error("AI listing drafts are not enabled on the store server yet."); api.aiDraft(resolver,uri,notes)},onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
                                 if(photo!=null) fields.put("imageUrl",api.upload(resolver,photo))
                                 else if(duplicate && p!=null) p.optString("imageUrl").takeIf { it.isNotBlank() }?.let { fields.put("imageUrl",it) }
                                 if(duplicate && p!=null) {
@@ -201,8 +201,14 @@ private fun DashboardTile(title:String, subtitle:String, icon:androidx.compose.u
 }
 
 @Composable
-private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onDuplicate:()->Unit,onDelete:()->Unit,onSave:(JSONObject,Uri?)->Unit) {
+private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDraft:suspend (Uri,String)->JSONObject,onDuplicate:()->Unit,onDelete:()->Unit,onSave:(JSONObject,Uri?)->Unit) {
     val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var aiBusy by remember { mutableStateOf(false) }
+    var aiConfirm by remember { mutableStateOf(false) }
+    var aiNotes by remember { mutableStateOf("") }
+    var aiMessage by remember { mutableStateOf("") }
+    var aiResult by remember { mutableStateOf<JSONObject?>(null) }
     var name by remember { mutableStateOf(p?.optString("name").orEmpty()+if(duplicate)" (copy)" else "") }
     var price by remember { mutableStateOf(p?.optDouble("price")?.toString().orEmpty()) }
     var category by remember { mutableStateOf(p?.optString("category")?:"Pens") }
@@ -229,6 +235,11 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onDupli
             OutlinedButton(onClick={pick.launch("image/*")},enabled=!busy){Text("Choose photo")}
         }
         if(photoError.isNotBlank()) Text(photoError)
+        if(photo!=null) {
+            OutlinedButton(onClick={aiConfirm=true},enabled=!busy&&!aiBusy,modifier=Modifier.fillMaxWidth()){Text(if(aiBusy)"Creating draft…" else "✨ Suggest listing from photo")}
+            if(aiBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(aiMessage.isNotBlank()) Text(aiMessage,style=MaterialTheme.typography.bodySmall)
+        }
         OutlinedTextField(name,{name=it},label={Text("Product name")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(price,{price=it},label={Text("Price ($)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth(),enabled=!busy)
         Box { OutlinedButton(onClick={menu=true},enabled=!busy){Text("Category: $category ▾")}; DropdownMenu(menu,{menu=false}) {categories.forEach { c -> DropdownMenuItem(text={Text(c)},onClick={category=c;menu=false}) } } }
@@ -249,10 +260,23 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onDupli
             Row { Switch(hidden,{hidden=it},enabled=!busy); Text("Hide from website",Modifier.padding(12.dp)) }
             Row { Switch(featured,{featured=it},enabled=!busy); Text("Feature on homepage",Modifier.padding(12.dp)) }
         } else Text("New products are published visibly. You can hide or feature them afterward.",style=MaterialTheme.typography.bodySmall)
-        Button(onClick={confirm=true},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().height(56.dp)){Text("Review & save")}
+        Button(onClick={confirm=true},enabled=!busy&&!aiBusy&&valid,modifier=Modifier.fillMaxWidth().height(56.dp)){Text("Review & save")}
         if(!valid) Text("Add a name, valid price, quantity if needed, and a photo for new products.",style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(20.dp))
     }
+    if(aiConfirm) AlertDialog(onDismissRequest={aiConfirm=false},title={Text("Create an AI listing draft?")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text("A smaller copy of the selected product photo and these notes will be sent to the store's configured AI provider. Your original photo is unchanged. Review the suggestions before publishing.");OutlinedTextField(aiNotes,{if(it.length<=500)aiNotes=it},label={Text("Optional product details")})}},confirmButton={TextButton(onClick={
+        aiConfirm=false
+        val selected=photo
+        if(selected!=null){aiBusy=true;aiMessage="";scope.launch{
+            try { aiResult=onAiDraft(selected,aiNotes) }
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){aiMessage=e.message?:"Could not generate a draft."}
+            finally{aiBusy=false}
+        }}
+    }){Text("Generate draft")}},dismissButton={TextButton(onClick={aiConfirm=false}){Text("Cancel")}})
+    aiResult?.let{draft->AlertDialog(onDismissRequest={aiResult=null},title={Text("Review suggested listing")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(draft.optString("name"),style=MaterialTheme.typography.titleMedium);Text(draft.optString("category"));Text(draft.optString("tagline"));Text(draft.optString("description"));Text("Applying replaces these four draft fields only. Price and stock remain yours to set.")}},confirmButton={TextButton(onClick={
+        name=draft.optString("name").take(120);category=draft.optString("category").takeIf{it in categories}?:category;tagline=draft.optString("tagline");description=draft.optString("description");aiResult=null
+    }){Text("Apply draft")}},dismissButton={TextButton(onClick={aiResult=null}){Text("Discard")}})}
     if(deleteConfirm) AlertDialog(onDismissRequest={deleteConfirm=false},title={Text("Permanently delete product?")},text={Text("This removes the listing from the live store. Use Hide instead if you may want it back.")},confirmButton={TextButton(onClick={deleteConfirm=false;onDelete()}){Text("Delete",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text("Cancel")}})
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).put("inventoryQuantity",quantity.toIntOrNull()?:JSONObject.NULL).put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
