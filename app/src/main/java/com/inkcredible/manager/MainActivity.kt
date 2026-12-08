@@ -7,6 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,12 +70,13 @@ fun StoreManager(api: StoreApi) {
                 NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Text(symbol,style=MaterialTheme.typography.titleLarge)}, label={Text(tab)})
             }
         }
-    }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), horizontalArrangement=Arrangement.SpaceBetween) { Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) TextButton(onClick={ clearSession(); message="" },enabled=!busy){Text("Sign out")} } } }) { pad ->
+    }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(64.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) TextButton(onClick={ clearSession(); message="" },enabled=!busy){Text("Sign out")} } } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {
                 var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
+                Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.fillMaxWidth().height(136.dp).padding(vertical=8.dp),contentScale=ContentScale.Fit)
                 Text("Store Manager",style=MaterialTheme.typography.headlineMedium)
                 Text("Built for Kellie. Because she’s the boss. 👑",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=8.dp))
                 Text("Chad: Technical Support",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)

@@ -36,3 +36,6 @@ This app is aimed at the real store, so confirmed save operations are intended t
 
 ## 0.2 development update
 Version 0.1 compiled and user reported successful login and reading live store data. Version 0.2 adds bottom navigation, category filters, duplicate/delete with confirmation, voice dictation and simple text fill (not AI), large photo preparation on Android 9+, a provisional launcher icon, paid-order reports, and order status/tracking/notes editing. No live store mutations performed in development. Bundle discount controls remain unavailable until server support is verified. Biometric session storage, real AI, background notifications, stable signing and update delivery remain release gates. The debug build signing key is not stable between CI runners; installing over a previous debug build may fail. Test before distributing.
+
+## Official branding
+The original owner-provided Inkcredible cat and script wordmark is bundled locally as a transparent PNG. It appears on the login screen and authenticated header. The launcher uses the same logo on a black adaptive icon with safe padding. Inkcredible Graphics is a separate brand and is not used in this app.
