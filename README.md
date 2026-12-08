@@ -1,47 +1,23 @@
-# Inkcredible Store Manager — Android
+# Inkcredible Store Manager
 
-Initial native Android development source, version 0.1.0-dev. Kotlin, Jetpack Compose, Material 3. Android 8+; SDK 35; no iOS or separate store database.
+Private native Android app for managing the existing Inkcredible store. Kotlin, Jetpack Compose, Android 8+, SDK 35. No separate database. Built for Kellie. 👑
 
-## Current functionality in source
-- Existing store-account login (HTTPS bearer token held in memory only; sign in again after process restart).
-- Read live catalog including hidden products, search by name/category.
-- Add a product with original camera or gallery photo (JPEG, PNG, GIF, WebP; max 8 MiB), name, description, category, price and optional stock. Confirmation required before upload/create. Existing products can also be edited, hidden, featured or marked sold out by setting stock to zero.
-- Read live orders and item summaries. No order mutation in this initial build.
-- Read/edit existing announcement banner, with confirmation.
+## Version 0.4.0
+- Existing store account login and optional fingerprint unlock of the 12-hour server session.
+- Live catalog, search, categories, inventory, add/edit/duplicate/delete with confirmation, original photo uploads (supported files up to 8 MiB; larger photos can be prepared separately).
+- Order management, status, tracking, notes and revenue overview.
+- Announcement and complete-bundle specials editor.
+- Optional Gemini listing drafts from a reduced image copy, with explicit approval and preview. No automatic prices, inventory changes or publishing; free-tier inputs may be used by Google to improve products.
+- Optional Firebase paid-order alerts with no customer details in notifications.
+- Private APK updates with package, version, SHA-256 and signing-certificate checks. Android requires installation approval.
 
-## Build and testing
-Open this directory in Android Studio with JDK 17, Gradle 8.9 and Android SDK 35 installed. Run `gradle :app:assembleDebug :app:lintDebug`. A GitHub Actions workflow is included to run this command and upload the debug APK. This source has **not yet been compiled, linted or run on a device**. Do not distribute it as production-ready. No Gradle wrapper binary is included; the CI workflow installs Gradle explicitly. Build with a stable private release signing key after testing.
+## Build and release
+Run with JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :app:lintDebug`. GitHub Actions builds debug APKs. Debug signatures may differ between runners. Do not distribute them as the permanent release.
 
-## Existing backend contract
-Source reviewed in `chadakenn/inkcredible-pens`: `src/lib/adminAuth.ts`, `src/lib/catalogApi.ts`, `src/lib/ordersApi.ts`, `server/catalog.mjs`, `server/store-settings.mjs`, `server/uploads.mjs`, `deploy/Caddyfile`.
-- Fixed origin: `https://inkcredible.kennedyshome.com` (from deployment config; live reachability not verified).
-- Login: POST `/api/admin/login` with username and password; returns token and user.
-- Catalog: GET `/api/catalog?includeHidden=1`; POST `/api/catalog/products`; PATCH `/api/catalog/products/:id`.
-- Product image: POST `/api/uploads/products`, multipart field `file`, returns `url`.
-- Orders: GET `/api/orders`.
-- Announcement: GET `/api/store-settings`; PATCH `/api/admin/store-settings`.
+See [Signing](docs/SIGNING.md), [Notifications](docs/NOTIFICATIONS.md) and [Updates](docs/UPDATES.md). The combined backend staging release is tracked in the private website repository, PR #13. AI, notifications and update distribution require server configuration. The app uses the existing HTTPS origin and bearer-authenticated API; no server keys are bundled.
 
-The existing backend's create handler does not persist hidden/featured flags, so they are offered only during editing. Product photo is uploaded unchanged; the original is not deleted or overwritten. No credentials are bundled; no logging of passwords, bearer tokens, or customer data. No writes have been made to the website during development. An uploaded photo can be left unreferenced if saving fails; the existing server retention mechanism handles abandoned photos. Do not automatically retry product creation after ambiguous failures; refresh the catalog first to check if a listing was already created.
+## Verification status
+Earlier development builds were installed and live catalog/order reads were confirmed. v0.4.0 compile/lint and combined backend automated HTTP tests passed before the final polish changes. Real-device testing of the new features, signing configuration, isolated Stripe test-mode checkout and production data backup verification remain required. Do not assume that passing CI means a production deployment occurred.
 
-## Release gates / remaining work
-1. Run CI and fix any build errors. Test against a staging clone with synthetic products/orders, not live customers. Confirm login, photo upload, create/edit, inventory, session expiry, network errors and camera lifecycle.
-2. Implement encrypted Android Keystore credential/session storage with biometric unlock, lifecycle handling, token revocation if supported, safe logout and screenshots/privacy settings. Review API security. Current session is intentionally memory-only.
-3. Add AI listing suggestions via an authenticated server endpoint, preserving original photos. No client API key; no invented descriptions or prices; manager approves suggested details. Add automatic resize for oversized photos without editing their visual content, sticker tags and options.
-4. Add order actions, tracking, notifications and dashboard reports using verified server semantics. Keep orders/customer data private. No notification or reporting feature is implemented in this source.
-5. Integrate actual server-side bundle discounts when the website sale update is ready: exact quantity threshold, repeated complete bundles, normal price on leftovers, category eligibility, no invalid stacking, cart and Stripe totals agree. Do not create a UI that pretends a discount exists before the server implements it.
-6. Sign a private release APK; implement authenticated update delivery and version/signature checks. Android installation approval is required when sideloading; no unsigned silent updater.
-
-## Safety
-This app is aimed at the real store, so confirmed save operations are intended to publish changes to the real store. Test with staging first. No demo data, no production mutations during source generation, and no migration of the existing website.
-
-## 0.2 development update
-Version 0.1 compiled and user reported successful login and reading live store data. Version 0.2 adds bottom navigation, category filters, duplicate/delete with confirmation, voice dictation and simple text fill (not AI), large photo preparation on Android 9+, a provisional launcher icon, paid-order reports, and order status/tracking/notes editing. No live store mutations performed in development. Bundle discount controls remain unavailable until server support is verified. Biometric session storage, real AI, background notifications, stable signing and update delivery remain release gates. The debug build signing key is not stable between CI runners; installing over a previous debug build may fail. Test before distributing.
-
-## Official branding
-The original owner-provided Inkcredible cat and script wordmark is bundled locally as a transparent PNG. It appears on the login screen and authenticated header. The launcher uses the same logo on a black adaptive icon with safe padding. Inkcredible Graphics is a separate brand and is not used in this app.
-
-## 0.3 development update
-Compact dashboard, standard Material navigation icons, Settings, opt-in strong biometric encrypted session unlock. The password is never stored; only the existing server's expiring bearer token is stored under an Android Keystore key that requires biometric authentication on each decrypt. Sign out clears the stored key and token; the server validates the session on unlock. Session unlock is not a permanent login and does not renew the existing 12-hour server expiry. Device testing remains required. No backend changes.
-
-### AI listing draft integration
-The product editor supports an explicitly approved photo analysis request and a separate preview before applying suggested text. Requires the website listing-draft endpoint and server-side OpenAI key/model configuration. No API key is embedded in Android; no automatic publication, pricing, inventory, or artwork alteration. The analysis image is a reduced JPEG copy, which can lose orientation metadata; original upload remains separate.
+## Privacy and operations
+The app connects to the real store. Confirmed save operations affect real catalog/orders/settings once the matching backend is deployed. Do not use live customer records as test fixtures. Do not log passwords or tokens. Keep the release keystore backed up offline and server credentials out of GitHub source. Free-tier Gemini is opt-in; use only nonconfidential product photographs. Store updates are authenticated, not a public download. Inkcredible Graphics branding is separate.
