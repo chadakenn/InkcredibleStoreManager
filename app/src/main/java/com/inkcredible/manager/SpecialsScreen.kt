@@ -26,11 +26,11 @@ fun SpecialsScreen(rules:List<JSONObject>,busy:Boolean,onSave:(JSONArray)->Unit,
     var confirm by remember { mutableStateOf(false) }
     val valid=offers.all{it.quantity.toIntOrNull()?.let{q->q in 2..30}==true&&cents(it.price)!=null}
     fun update(i:Int,value:Offer){offers=offers.mapIndexed{j,o->if(i==j)value else o}}
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Sales & specials",style=MaterialTheme.typography.headlineMedium)
         Text("Mix and match within each category. Complete bundles only. Extra items remain regular price.")
         offers.forEachIndexed{i,o->
-            Card{Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Card{Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){Text(o.category,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);Switch(o.enabled,{update(i,o.copy(enabled=it))},enabled=!busy)}
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     OutlinedTextField(o.quantity,{update(i,o.copy(quantity=it.take(2)))},label={Text("Quantity")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),enabled=!busy,modifier=Modifier.weight(1f))

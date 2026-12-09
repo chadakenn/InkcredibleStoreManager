@@ -50,7 +50,7 @@ internal fun OrderStatusTag(order:JSONObject){
 internal fun OrderDetailSection(title:String,initiallyOpen:Boolean=false,content:@Composable ColumnScope.()->Unit){
     var expanded by remember { mutableStateOf(initiallyOpen) }
     OutlinedCard(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(10.dp)){
+        Column(Modifier.padding(5.dp)){
             TextButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Text(title,style=MaterialTheme.typography.titleMedium)
@@ -65,14 +65,14 @@ internal fun OrderDetailSection(title:String,initiallyOpen:Boolean=false,content
 @Composable
 internal fun OrdersQueue(orders:List<JSONObject>,busy:Boolean,filter:String,query:String,onFilter:(String)->Unit,onQuery:(String)->Unit,onRefresh:()->Unit,onOpen:(JSONObject)->Unit){
     val shown=orders.filter{matchesFilter(it,filter)&&orderMatchesQuery(it,query)}
-    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
             Text("Orders",style=MaterialTheme.typography.headlineMedium)
             TextButton(onClick=onRefresh,enabled=!busy){Text("Refresh")}
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             listOf("new" to "New","making" to "Making","ready" to "Ready").forEach{(id,label)->
-                OutlinedCard(onClick={onFilter(id)},modifier=Modifier.weight(1f),enabled=!busy){
+                OutlinedCard(onClick={onFilter(if(filter==id)"all" else id)},modifier=Modifier.weight(1f),enabled=!busy,colors=CardDefaults.outlinedCardColors(containerColor=if(filter==id)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)){
                     Column(Modifier.padding(10.dp)){
                         Text(orders.count{matchesFilter(it,id)}.toString(),style=MaterialTheme.typography.titleLarge)
                         Text(label,style=MaterialTheme.typography.labelMedium)
@@ -100,7 +100,7 @@ internal fun OrdersQueue(orders:List<JSONObject>,busy:Boolean,filter:String,quer
                     else->"Manage / ship"
                 }
                 Card(onClick={onOpen(order)},enabled=!busy,modifier=Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text(order.optString("displayCode","Order"),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
                             OrderStatusTag(order)
@@ -109,11 +109,11 @@ internal fun OrdersQueue(orders:List<JSONObject>,busy:Boolean,filter:String,quer
                             Text(customer?.optString("name").orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(String.format(Locale.US,"$%.2f",order.optDouble("total",0.0)),style=MaterialTheme.typography.titleLarge)
                         }
-                        Text(orderDate(order)+" • "+orderQuantity(order)+" items",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(orderDate(order)+" • "+orderQuantity(order)+(if(orderQuantity(order)==1)" item" else " items"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Text((if(isPaid(order))"Paid" else "Payment not confirmed")+" • "+(if(pickup)"Pickup" else "Shipping"),style=MaterialTheme.typography.bodySmall)
                         if(orderText(order,"trackingNumber").isNotBlank())Text("Tracking saved"+(if(orderText(order,"deliveredAt").isNotBlank())" • Delivered" else ""),style=MaterialTheme.typography.labelSmall)
                         HorizontalDivider()
-                        Text(action+" ›",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(vertical=3.dp))
+                        Text(action+" ›",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(vertical=2.dp))
                     }
                 }
             }

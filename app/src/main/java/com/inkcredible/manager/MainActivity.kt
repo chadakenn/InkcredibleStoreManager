@@ -133,7 +133,7 @@ fun StoreManager(api: StoreApi) {
             }
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).padding(horizontal=16.dp)) {
             if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version "+BuildConfig.VERSION_NAME); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); TextButton(onClick={settings=false;availableUpdate?.let{offeredVersion=maxOf(offeredVersion,it.versionCode)};updateScreen=true}){Text("App updates")}; Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(enabled=!busy,onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
             if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onClose={updateScreen=false})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -219,7 +219,10 @@ fun StoreManager(api: StoreApi) {
                         SpecialsScreen(specialRules,busy,onSave={rules->perform{specialRules=api.saveSpecials(rules);message="Specials saved to the live store."}},onAnnouncement={open("Announcement")})
                     }
                     "OrderDetail" -> selectedOrder?.let { order ->
-                        OrderEditor(order,busy,onRefreshTracking={perform {
+                        OrderEditor(order,busy,onRefreshEmail={perform {
+                            val refreshed=api.orders();orders=refreshed
+                            selectedOrder=refreshed.find{it.optString("id")==order.optString("id")}?:order
+                        }},onRefreshTracking={perform {
                             val saved=api.refreshOrderTracking(order.getString("id"))
                             orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
                             selectedOrder=saved;message="Carrier tracking refreshed."
@@ -283,6 +286,18 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
     var confirm by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var photoError by remember { mutableStateOf("") }
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){ if(it!=null)photo=it }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ if(it)photo=cameraUri }
+    fun takePhoto(){
+        try {
+            photoError=""
+            val dir=File(context.cacheDir,"camera").apply{mkdirs()}
+            val file=File.createTempFile("product-",".jpg",dir)
+            cameraUri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file)
+            camera.launch(cameraUri!!)
+        } catch(e:Exception){photoError="Could not open camera. Choose a photo instead."}
+    }
+    val cameraPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted)takePhoto() else photoError="Camera permission denied. You can still choose a photo."
+    }
     var deleteConfirm by remember { mutableStateOf(false) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -293,7 +308,10 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         Text(if(duplicate)"Duplicate product" else if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
         AsyncImage(model=photo?:imageAddress(p?.optString("imageUrl").orEmpty()),contentDescription="Product photo preview",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button(onClick={ try { photoError=""; val dir=File(context.cacheDir,"camera").apply{mkdirs()}; val file=File.createTempFile("product-",".jpg",dir); cameraUri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file); camera.launch(cameraUri!!) } catch(e:Exception){photoError="Could not open camera. Choose a photo instead."} },enabled=!busy&&android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)!=null){Text("Take photo")}
+            Button(onClick={
+                if(androidx.core.content.ContextCompat.checkSelfPermission(context,android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED)takePhoto()
+                else cameraPermission.launch(android.Manifest.permission.CAMERA)
+            },enabled=!busy&&android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)!=null){Text("Take photo")}
             OutlinedButton(onClick={pick.launch("image/*")},enabled=!busy){Text("Choose photo")}
         }
         if(photoError.isNotBlank()) Text(photoError)
