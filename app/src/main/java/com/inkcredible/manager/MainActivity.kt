@@ -222,10 +222,6 @@ fun StoreManager(api: StoreApi) {
                         OrderEditor(order,busy,onRefreshEmail={perform {
                             val refreshed=api.orders();orders=refreshed
                             selectedOrder=refreshed.find{it.optString("id")==order.optString("id")}?:order
-                        }},onRefreshTracking={perform {
-                            val saved=api.refreshOrderTracking(order.getString("id"))
-                            orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
-                            selectedOrder=saved;message="Carrier tracking refreshed."
                         }}) { fields -> perform {
                             val saved=api.patchOrder(order.getString("id"),fields)
                             orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
