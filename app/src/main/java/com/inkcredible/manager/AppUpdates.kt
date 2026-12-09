@@ -40,12 +40,12 @@ private fun verifyApk(context:Context,file:File,version:Int){
     check(!before.isNullOrEmpty()&&!after.isNullOrEmpty()&&before.toSet()==after.toSet()){"Signing certificate mismatch. Do not install this update."}
 }
 @Composable
-fun UpdateDialog(api:StoreApi,onClose:()->Unit){
+fun UpdateDialog(api:StoreApi,initialUpdate:AppUpdate?=null,onClose:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    var update by remember{mutableStateOf<AppUpdate?>(null)}
+    var update by remember{mutableStateOf(initialUpdate)}
     var busy by remember{mutableStateOf(false)}
-    var status by remember{mutableStateOf("Checking for updates…")}
+    var status by remember{mutableStateOf(initialUpdate?.let{"Version "+it.versionName+" is ready to install."}?:"Checking for updates…")}
     var verifiedFile by remember{mutableStateOf<File?>(null)}
     fun checkUpdate(){
         if(busy)return
@@ -56,7 +56,7 @@ fun UpdateDialog(api:StoreApi,onClose:()->Unit){
             status=if(m==null)"No published release available." else if(update==null)"You have the latest version." else "Version ${m.versionName} is available."
         }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"Could not check for updates."}finally{busy=false}}
     }
-    LaunchedEffect(Unit){checkUpdate()}
+    LaunchedEffect(Unit){if(initialUpdate==null)checkUpdate()}
     fun install(file:File){
         try{
             if(!context.packageManager.canRequestPackageInstalls()){
@@ -68,7 +68,7 @@ fun UpdateDialog(api:StoreApi,onClose:()->Unit){
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }catch(e:Exception){status=e.message?:"Could not open Android installer."}
     }
-    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("App updates")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text(if(update!=null)"New update available" else "App updates")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Installed: "+BuildConfig.VERSION_NAME)
         Text(status)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -87,7 +87,7 @@ fun UpdateDialog(api:StoreApi,onClose:()->Unit){
                         install(file)
                     }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"Update failed."}finally{busy=false}}
                 }
-            },modifier=Modifier.fillMaxWidth()){Text(if(verifiedFile!=null)"Install verified update" else "Download & install")}
+            },modifier=Modifier.fillMaxWidth()){Text(if(verifiedFile!=null)"Install verified update" else "Update now")}
         }
-    }},confirmButton={TextButton(onClick=onClose,enabled=!busy){Text("Close")}},dismissButton={TextButton(onClick={checkUpdate()},enabled=!busy){Text("Check again")}})
+    }},confirmButton={TextButton(onClick=onClose,enabled=!busy){Text(if(update!=null)"Later" else "Close")}},dismissButton={TextButton(onClick={checkUpdate()},enabled=!busy){Text("Check again")}})
 }

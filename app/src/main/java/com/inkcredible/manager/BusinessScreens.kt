@@ -66,44 +66,103 @@ fun SalesScreen(orders:List<JSONObject>,busy:Boolean,onRefresh:()->Unit) {
         OutlinedButton(onClick=onRefresh,enabled=!busy){Text("Refresh")}
     }
 }
+internal fun orderText(order:JSONObject,key:String):String =
+    if(order.isNull(key)) "" else order.optString(key).trim()
+
+internal fun isArchived(order:JSONObject)=orderText(order,"archivedAt").isNotBlank()
+
 @Composable
-fun OrderEditor(order:JSONObject,busy:Boolean,onSave:(JSONObject)->Unit) {
+fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:(JSONObject)->Unit) {
     val customer=order.optJSONObject("customer")
     val pickup=order.optString("fulfillment")=="pickup" || customer?.optString("fulfillment")=="pickup"
-    var status by remember { mutableStateOf(order.optString("status","new")) }
-    var carrier by remember { mutableStateOf(if(order.isNull("trackingCarrier"))"" else order.optString("trackingCarrier")) }
-    var tracking by remember { mutableStateOf(if(order.isNull("trackingNumber"))"" else order.optString("trackingNumber")) }
-    var notes by remember { mutableStateOf(order.optString("productionNotes","")) }
+    val current=order.optString("status","new")
+    val archived=isArchived(order)
+    val originalCarrier=orderText(order,"trackingCarrier")
+    val originalTracking=orderText(order,"trackingNumber")
+    var carrier by remember(order) { mutableStateOf(originalCarrier.ifBlank{"USPS"}) }
+    var tracking by remember(order) { mutableStateOf(originalTracking) }
+    var notes by remember(order) { mutableStateOf(orderText(order,"productionNotes")) }
+    var instructions by remember(order) { mutableStateOf(orderText(order,"pickupInstructions")) }
     var menu by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    val valid=pickup || status!="shipped" || tracking.isNotBlank()
-    val changed=status!=order.optString("status") || carrier.trim()!=order.optString("trackingCarrier","") || tracking.trim()!=order.optString("trackingNumber","") || notes!=order.optString("productionNotes","")
-    val states=(listOf("new","making","ready")+(if(pickup)listOf("picked_up") else listOf("shipped"))+status).distinct()
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text(order.optString("displayCode",order.optString("id")),style=MaterialTheme.typography.headlineMedium)
-        Text("${customer?.optString("name").orEmpty()} • ${usd(order.optDouble("total",0.0))} • ${if(isPaid(order))"Paid" else "Payment not confirmed"}")
-        Text(if(pickup)"Local pickup" else "Shipping")
-        if(!pickup)Text(listOf("address","city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(", "))
-        order.optJSONArray("items")?.objects()?.forEach{Text("${it.optInt("qty")} × ${it.optString("name")}") }
-        Box { OutlinedButton(onClick={menu=true},enabled=!busy){Text("Status: ${status.replace('_',' ')} ▾")}; DropdownMenu(menu,{menu=false}){states.forEach{s->DropdownMenuItem(text={Text(s.replace('_',' '))},onClick={status=s;menu=false})}} }
-        if(!pickup){
-            OutlinedTextField(carrier,{carrier=it},label={Text("Shipping carrier")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
-            OutlinedTextField(tracking,{tracking=it},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
+    var pending by remember { mutableStateOf<JSONObject?>(null) }
+    var prompt by remember { mutableStateOf("") }
+    val carriers=listOf("USPS","UPS","FedEx","DHL","Other")
+    val canShip=!pickup&&!archived&&current!="cancelled"&&isPaid(order)&&tracking.isNotBlank()&&carrier.isNotBlank()
+    val trackingChanged=carrier.trim()!=originalCarrier||tracking.trim()!=originalTracking
+    fun review(fields:JSONObject,description:String){pending=fields;prompt=description}
+    fun shippingFields()=JSONObject().put("trackingCarrier",carrier.trim()).put("trackingNumber",tracking.trim())
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Card(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text(order.optString("displayCode",order.optString("id")),style=MaterialTheme.typography.titleLarge)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    OrderStatusTag(order)
+                    Text(usd(order.optDouble("total",0.0)),style=MaterialTheme.typography.titleLarge)
+                }
+                Text(customer?.optString("name").orEmpty(),style=MaterialTheme.typography.titleMedium)
+                Text(orderDate(order)+" • "+(if(isPaid(order))"Paid" else "Payment not confirmed"))
+                Text(if(pickup)"Local pickup" else "Shipping")
+            }
         }
-        OutlinedTextField(notes,{if(it.length<=4000)notes=it},label={Text("Production notes")},modifier=Modifier.fillMaxWidth(),enabled=!busy,minLines=3)
-        if(!valid)Text("Enter a tracking number before marking shipped.")
-        Button(onClick={confirm=true},enabled=!busy&&valid&&changed,modifier=Modifier.fillMaxWidth().height(56.dp)){Text("Review order update")}
-        Text("Changes may trigger the store's existing customer notifications. This screen does not charge or refund payments.",style=MaterialTheme.typography.bodySmall)
+        OrderDetailSection("Customer & address",initiallyOpen=false){
+            Text(customer?.optString("name").orEmpty())
+            customer?.optString("email")?.takeIf{it.isNotBlank()}?.let{Text(it)}
+            customer?.optString("phone")?.takeIf{it.isNotBlank()}?.let{Text(it)}
+            if(!pickup)Text(listOf("address","city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(", "))
+        }
+        OrderDetailSection("Items • "+orderQuantity(order),initiallyOpen=false){
+            order.optJSONArray("items")?.objects()?.forEach{item->
+                Text(item.optInt("qty").toString()+" × "+item.optString("name"),style=MaterialTheme.typography.titleSmall)
+                item.optJSONObject("custom")?.let{custom->
+                    val safeKeys=listOf("scent","size","color","text","notes","optionSummary")
+                    safeKeys.forEach{k->orderText(custom,k).takeIf{it.isNotBlank()}?.let{Text(k.replaceFirstChar{c->c.uppercase()}+": "+it,style=MaterialTheme.typography.bodySmall)}}
+                }
+                HorizontalDivider()
+            }
+        }
+        HorizontalDivider()
+        if(!pickup){
+            Text("Shipping & tracking",style=MaterialTheme.typography.titleLarge)
+            Box {
+                OutlinedButton(onClick={menu=true},enabled=!busy&&!archived){Text("Carrier: "+carrier+" ▾")}
+                DropdownMenu(menu,{menu=false}){carriers.forEach{c->DropdownMenuItem(text={Text(c)},onClick={carrier=c;menu=false})}}
+            }
+            if(carrier=="Other"||carrier !in carriers)OutlinedTextField(if(carrier=="Other")"" else carrier,{carrier=it.ifBlank{"Other"}},label={Text("Carrier name")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
+            OutlinedTextField(tracking,{tracking=it},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
+            OutlinedButton(onClick={review(shippingFields(),"Save the tracking number without changing the order status?")},enabled=!busy&&!archived&&current!="shipped"&&trackingChanged&&tracking.isNotBlank()&&carrier.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Save tracking only")}
+            Button(onClick={review(shippingFields().put("status","shipped").apply{if(current!="shipped"||orderText(order,"shippedAt").isBlank())put("shippedAt",Instant.now().toString())},"Mark this paid order shipped with "+carrier.trim()+" tracking "+tracking.trim()+"? The store will queue its normal shipment email if it has not already been sent.")},enabled=!busy&&canShip&&(current!="shipped"||trackingChanged),modifier=Modifier.fillMaxWidth()){Text(if(current=="shipped")"Update shipment tracking" else "Mark shipped & email customer")}
+            if(current=="shipped")Text("Already shipped. Editing tracking does not guarantee another email.",style=MaterialTheme.typography.bodySmall)
+            if(originalTracking.isNotBlank()){
+                Text("Saved tracking: "+originalTracking)
+                val trackingStatus=orderText(order,"trackingStatus")
+                if(trackingStatus.isNotBlank())Text("Tracking status: "+trackingStatus.replace('_',' '))
+                if(orderText(order,"deliveredAt").isNotBlank())Text("Delivered")
+                orderText(order,"trackingDetail").takeIf{it.isNotBlank()}?.let{Text(it)}
+                OutlinedButton(onClick=onRefreshTracking,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Refresh carrier tracking")}
+            }
+        } else {
+            Text("Pickup instructions",style=MaterialTheme.typography.titleLarge)
+            OutlinedTextField(instructions,{if(it.length<=1000)instructions=it},label={Text("Pickup address / times")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,minLines=3)
+            Button(onClick={review(JSONObject().put("status","ready").put("pickupInstructions",instructions.trim()).put("pickupReadyAt",Instant.now().toString()),"Send the customer a pickup-ready email with these instructions?")},enabled=!busy&&!archived&&isPaid(order)&&current !in listOf("picked_up","cancelled","shipped"),modifier=Modifier.fillMaxWidth()){Text(if(current=="ready")"Resend pickup-ready email" else "Ready for pickup & email customer")}
+            OutlinedButton(onClick={review(JSONObject().put("status","picked_up").put("pickupPickedUpAt",Instant.now().toString()),"Confirm that the customer collected this order?")},enabled=!busy&&!archived&&isPaid(order)&&current !in listOf("picked_up","cancelled","shipped"),modifier=Modifier.fillMaxWidth()){Text("Mark picked up")}
+        }
+        HorizontalDivider()
+        Text("Order progress",style=MaterialTheme.typography.titleMedium)
+        val states=if(pickup)listOf("new","making","cancelled") else listOf("new","making","ready","cancelled")
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            items(states.size){i->
+                val next=states[i]
+                FilterChip(selected=current==next,onClick={if(current!=next)review(JSONObject().put("status",next),"Change order status to "+next+"? This does not issue a refund.")},enabled=!busy&&!archived,label={Text(next.replaceFirstChar{it.uppercase()})})
+            }
+        }
+        Text("Internal notes",style=MaterialTheme.typography.titleMedium)
+        OutlinedTextField(notes,{if(it.length<=4000)notes=it},label={Text("Production notes")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,minLines=3)
+        OutlinedButton(onClick={review(JSONObject().put("productionNotes",notes),"Save these internal production notes?")},enabled=!busy&&!archived&&notes!=orderText(order,"productionNotes"),modifier=Modifier.fillMaxWidth()){Text("Save production notes")}
+        if(archived||current in listOf("shipped","picked_up","cancelled")){
+            OutlinedButton(onClick={review(JSONObject().put("archivedAt",if(archived)JSONObject.NULL else Instant.now().toString()),if(archived)"Restore this order to the active list?" else "Move this finished order to the archive? Sales and order history will be preserved.")},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(archived)"Restore to active orders" else "Done • Archive order")}
+        }
+        Text("Customer email is handled by the existing store server. Saving does not prove email delivery. No payment or refund is made here.",style=MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Update this live order?")},text={Text("Status: ${status.replace('_',' ')}"+if(tracking.isNotBlank())"\nTracking: $tracking" else "")},confirmButton={TextButton(onClick={
-        confirm=false
-        val fields=JSONObject()
-        if(status!=order.optString("status"))fields.put("status",status)
-        if(notes!=order.optString("productionNotes",""))fields.put("productionNotes",notes)
-        if(!pickup){
-            if(carrier.trim()!=order.optString("trackingCarrier",""))fields.put("trackingCarrier",carrier.trim())
-            if(tracking.trim()!=order.optString("trackingNumber",""))fields.put("trackingNumber",tracking.trim())
-        }
-        onSave(fields)
-    }){Text("Save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    pending?.let{fields->AlertDialog(onDismissRequest={pending=null},title={Text("Update live order?")},text={Text(prompt)},confirmButton={TextButton(onClick={pending=null;onSave(fields)},enabled=!busy){Text("Confirm")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}})}
 }

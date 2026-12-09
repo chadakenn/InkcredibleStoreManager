@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,6 +57,14 @@ fun StoreManager(api: StoreApi) {
     var biometricMessage by remember { mutableStateOf("") }
     var settings by remember { mutableStateOf(false) }
     var updateScreen by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+    var offeredVersion by remember { mutableIntStateOf(0) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(activity) {
+        val observer=LifecycleEventObserver { _,event -> if(event==Lifecycle.Event.ON_RESUME)resumeTick++ }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
     val push=remember { OrderPush(activity) }
     var pushEnabled by remember { mutableStateOf(push.enabled()) }
     var pushMessage by remember { mutableStateOf("") }
@@ -66,9 +76,11 @@ fun StoreManager(api: StoreApi) {
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var duplicate by remember { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
+    var orderFilter by remember { mutableStateOf("all") }
+    var orderQuery by remember { mutableStateOf("") }
     var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
-    fun clearSession() { settings=false; updateScreen=false; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; specialRules=emptyList(); screen="Home" }
+    fun clearSession() { settings=false; updateScreen=false; availableUpdate=null; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; orderFilter="all"; orderQuery=""; announcement=null; specialRules=emptyList(); screen="Home" }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
@@ -92,18 +104,38 @@ fun StoreManager(api: StoreApi) {
             catch(e:Exception){pushMessage="Order alerts could not refresh. Open Settings to retry."} }
         }
     }
+    // Check authenticated release metadata on sign-in and foreground return.
+    // Never interrupt an order or product edit with an automatic installer dialog.
+    LaunchedEffect(user,resumeTick) {
+        if(user!=null){
+            val session=api.sessionToken() ?: return@LaunchedEffect
+            try {
+                val newer=api.appUpdate()?.takeIf{it.versionCode>BuildConfig.VERSION_CODE}
+                if(api.sessionToken()==session)availableUpdate=newer
+            } catch(e:CancellationException){throw e}
+            catch(e:SessionExpired){if(api.sessionToken()==null)clearSession()}
+            catch(_:Exception){ /* Offline checks must not interrupt normal store work. */ }
+        }
+    }
+    LaunchedEffect(availableUpdate,user,screen,busy,settings,updateScreen) {
+        val newer=availableUpdate
+        if(newer!=null&&user!=null&&screen=="Home"&&!busy&&!settings&&!updateScreen&&newer.versionCode>offeredVersion){
+            offeredVersion=newer.versionCode
+            updateScreen=true
+        }
+    }
     fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; "Specials" -> perform { specialRules=api.specials(); screen=name }; else -> { screen=name; message="" } } }
-    BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
+    BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen=if(screen=="OrderDetail")"Orders" else "Home"; message="" }
     Scaffold(bottomBar={
         if(user!=null) NavigationBar {
             listOf("Home" to Icons.Default.Home,"Products" to Icons.Default.List,"Orders" to Icons.Default.ShoppingCart,"Sales" to Icons.Default.Info).forEach { (tab,symbol) ->
-                NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Icon(symbol,contentDescription=null)}, label={Text(tab)})
+                NavigationBarItem(selected=screen==tab||(tab=="Orders"&&screen=="OrderDetail"), onClick={open(tab)}, enabled=!busy, icon={Icon(symbol,contentDescription=null)}, label={Text(tab)})
             }
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal=18.dp)) {
-            if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version "+BuildConfig.VERSION_NAME); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); TextButton(onClick={settings=false;updateScreen=true}){Text("App updates")}; Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(enabled=!busy,onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
-            if(updateScreen&&user!=null) UpdateDialog(api,onClose={updateScreen=false})
+            if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version "+BuildConfig.VERSION_NAME); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); TextButton(onClick={settings=false;availableUpdate?.let{offeredVersion=maxOf(offeredVersion,it.versionCode)};updateScreen=true}){Text("App updates")}; Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(enabled=!busy,onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
+            if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onClose={updateScreen=false})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {
@@ -124,6 +156,15 @@ fun StoreManager(api: StoreApi) {
                 when(screen) {
                     "Home" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Hey, ${user}!",style=MaterialTheme.typography.headlineMedium)
+                        availableUpdate?.let{release->
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+                                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                    Text("Update available: "+release.versionName,style=MaterialTheme.typography.titleMedium)
+                                    Text("New improvements are ready to install.")
+                                    Button(onClick={offeredVersion=maxOf(offeredVersion,release.versionCode);updateScreen=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Update now")}
+                                }
+                            }
+                        }
                         Text("What would you like to do today?")
                         Button(onClick={editing=null;duplicate=false;open("Edit")},enabled=!busy,modifier=Modifier.fillMaxWidth().height(88.dp)){Text("+ Add a new product",style=MaterialTheme.typography.titleLarge)}
                         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -178,25 +219,24 @@ fun StoreManager(api: StoreApi) {
                         SpecialsScreen(specialRules,busy,onSave={rules->perform{specialRules=api.saveSpecials(rules);message="Specials saved to the live store."}},onAnnouncement={open("Announcement")})
                     }
                     "OrderDetail" -> selectedOrder?.let { order ->
-                        OrderEditor(order,busy) { fields -> perform {
+                        OrderEditor(order,busy,onRefreshTracking={perform {
+                            val saved=api.refreshOrderTracking(order.getString("id"))
+                            orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
+                            selectedOrder=saved;message="Carrier tracking refreshed."
+                        }}) { fields -> perform {
                             val saved=api.patchOrder(order.getString("id"),fields)
                             orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
-                            selectedOrder=null; screen="Orders";message="Order updated."
+                            if(fields.has("archivedAt")){selectedOrder=null;screen="Orders";message=if(isArchived(saved))"Order archived." else "Order restored."}
+                            else {selectedOrder=saved;message=when {
+                                fields.optString("status")=="shipped" -> "Shipment saved. Customer email is handled by the store."
+                                fields.has("pickupReadyAt") -> "Pickup-ready status saved. Customer email is handled by the store."
+                                else -> "Order updated."
+                            }}
                         } }
                     }
-                    "Orders" -> {
-                        Text("Orders",style=MaterialTheme.typography.headlineMedium)
-                        TextButton(onClick={open("Orders")},enabled=!busy){Text("Refresh")}
-                        if(orders.isEmpty()) Text("No orders returned.")
-                        LazyColumn(modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) { items(orders,key={it.getString("id")}) { order ->
-                            Card(onClick={selectedOrder=order;open("OrderDetail")},enabled=!busy) { Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                                Text(order.optString("displayCode",order.getString("id")),style=MaterialTheme.typography.titleMedium)
-                                Text("${order.optJSONObject("customer")?.optString("name").orEmpty()} • ${money(order.optDouble("total",0.0))}")
-                                Text("${order.optString("status").replace('_',' ')} • ${if(isPaid(order)) "Paid" else "Payment not confirmed"}")
-                                order.optJSONArray("items")?.objects()?.forEach { Text("${it.optInt("qty")} × ${it.optString("name")}") }
-                            } }
-                        } }
-                    }
+                    "Orders" -> OrdersQueue(orders,busy,orderFilter,orderQuery,
+                        onFilter={orderFilter=it},onQuery={orderQuery=it},
+                        onRefresh={open("Orders")},onOpen={selectedOrder=it;open("OrderDetail")})
                     "Announcement" -> {
                         var enabled by remember { mutableStateOf(announcement?.optBoolean("enabled")?:true) }; var text by remember { mutableStateOf(announcement?.optString("message").orEmpty()) }; var confirm by remember { mutableStateOf(false) }
                         Text("Website announcement",style=MaterialTheme.typography.headlineMedium)

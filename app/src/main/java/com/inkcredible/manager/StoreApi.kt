@@ -36,6 +36,7 @@ class StoreApi {
     suspend fun orders() = request("GET", "/api/orders").getJSONArray("orders").objects()
     suspend fun saveProduct(id: String?, fields: JSONObject): JSONObject = request(if (id == null) "POST" else "PATCH", if (id == null) "/api/catalog/products" else "/api/catalog/products/${Uri.encode(id)}", fields).getJSONObject("product")
     suspend fun patchOrder(id: String, fields: JSONObject) = request("PATCH", "/api/orders/${Uri.encode(id)}", fields).getJSONObject("order")
+    suspend fun refreshOrderTracking(id:String) = request("POST","/api/orders/"+Uri.encode(id)+"/tracking/refresh",JSONObject()).getJSONObject("order")
     suspend fun deleteProduct(id: String) { request("DELETE", "/api/catalog/products/${Uri.encode(id)}") }
     suspend fun appUpdate(): AppUpdate? {
         val json=request("GET","/api/admin/app-update")
