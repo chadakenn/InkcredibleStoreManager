@@ -66,10 +66,11 @@ fun StoreManager(api: StoreApi) {
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var duplicate by remember { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
-    var showArchivedOrders by remember { mutableStateOf(false) }
+    var orderFilter by remember { mutableStateOf("all") }
+    var orderQuery by remember { mutableStateOf("") }
     var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
-    fun clearSession() { settings=false; updateScreen=false; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; specialRules=emptyList(); screen="Home" }
+    fun clearSession() { settings=false; updateScreen=false; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; orderFilter="all"; orderQuery=""; announcement=null; specialRules=emptyList(); screen="Home" }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
@@ -94,11 +95,11 @@ fun StoreManager(api: StoreApi) {
         }
     }
     fun open(name: String) { when(name) { "Sales" -> perform { orders=api.orders(); screen=name }; "Products" -> perform { products=api.products(); screen=name }; "Orders" -> perform { orders=api.orders(); screen=name }; "Announcement" -> perform { announcement=api.announcement(); screen=name }; "Specials" -> perform { specialRules=api.specials(); screen=name }; else -> { screen=name; message="" } } }
-    BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen="Home"; message="" }
+    BackHandler(enabled=user!=null && screen!="Home" && !busy) { screen=if(screen=="OrderDetail")"Orders" else "Home"; message="" }
     Scaffold(bottomBar={
         if(user!=null) NavigationBar {
             listOf("Home" to Icons.Default.Home,"Products" to Icons.Default.List,"Orders" to Icons.Default.ShoppingCart,"Sales" to Icons.Default.Info).forEach { (tab,symbol) ->
-                NavigationBarItem(selected=screen==tab, onClick={open(tab)}, enabled=!busy, icon={Icon(symbol,contentDescription=null)}, label={Text(tab)})
+                NavigationBarItem(selected=screen==tab||(tab=="Orders"&&screen=="OrderDetail"), onClick={open(tab)}, enabled=!busy, icon={Icon(symbol,contentDescription=null)}, label={Text(tab)})
             }
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
@@ -194,27 +195,9 @@ fun StoreManager(api: StoreApi) {
                             }}
                         } }
                     }
-                    "Orders" -> {
-                        Text("Orders",style=MaterialTheme.typography.headlineMedium)
-                        TextButton(onClick={open("Orders")},enabled=!busy){Text("Refresh")}
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            FilterChip(selected=!showArchivedOrders,onClick={showArchivedOrders=false},label={Text("Active")})
-                            FilterChip(selected=showArchivedOrders,onClick={showArchivedOrders=true},label={Text("Archived")})
-                        }
-                        val visibleOrders=orders.filter{isArchived(it)==showArchivedOrders}
-                        if(visibleOrders.isEmpty()) Text(if(showArchivedOrders)"No archived orders." else "No active orders.")
-                        LazyColumn(modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) { items(visibleOrders,key={it.getString("id")}) { order ->
-                            Card(onClick={selectedOrder=order;open("OrderDetail")},enabled=!busy) { Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                                Text(order.optString("displayCode",order.getString("id")),style=MaterialTheme.typography.titleMedium)
-                                Text("${order.optJSONObject("customer")?.optString("name").orEmpty()} • ${money(order.optDouble("total",0.0))}")
-                                Text("${order.optString("status").replace('_',' ')} • ${if(isPaid(order)) "Paid" else "Payment not confirmed"}")
-                                order.optJSONArray("items")?.objects()?.take(3)?.forEach { Text("${it.optInt("qty")} × ${it.optString("name")}") }
-                                val itemCount=order.optJSONArray("items")?.length()?:0
-                                if(itemCount>3)Text("+ "+(itemCount-3)+" more items")
-                                Text("Manage order ›",color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=8.dp))
-                            } }
-                        } }
-                    }
+                    "Orders" -> OrdersQueue(orders,busy,orderFilter,orderQuery,
+                        onFilter={orderFilter=it},onQuery={orderQuery=it},
+                        onRefresh={open("Orders")},onOpen={selectedOrder=it;open("OrderDetail")})
                     "Announcement" -> {
                         var enabled by remember { mutableStateOf(announcement?.optBoolean("enabled")?:true) }; var text by remember { mutableStateOf(announcement?.optString("message").orEmpty()) }; var confirm by remember { mutableStateOf(false) }
                         Text("Website announcement",style=MaterialTheme.typography.headlineMedium)

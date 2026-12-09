@@ -66,7 +66,7 @@ fun SalesScreen(orders:List<JSONObject>,busy:Boolean,onRefresh:()->Unit) {
         OutlinedButton(onClick=onRefresh,enabled=!busy){Text("Refresh")}
     }
 }
-private fun orderText(order:JSONObject,key:String):String =
+internal fun orderText(order:JSONObject,key:String):String =
     if(order.isNull(key)) "" else order.optString(key).trim()
 
 internal fun isArchived(order:JSONObject)=orderText(order,"archivedAt").isNotBlank()
@@ -92,14 +92,34 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
     fun review(fields:JSONObject,description:String){pending=fields;prompt=description}
     fun shippingFields()=JSONObject().put("trackingCarrier",carrier.trim()).put("trackingNumber",tracking.trim())
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text(order.optString("displayCode",order.optString("id")),style=MaterialTheme.typography.headlineMedium)
-        Text(customer?.optString("name").orEmpty()+" • "+usd(order.optDouble("total",0.0))+" • "+if(isPaid(order))"Paid" else "Payment not confirmed")
-        Text("Status: "+current.replace('_',' ')+(if(archived)" • Archived" else ""))
-        Text(if(pickup)"Local pickup" else "Shipping",style=MaterialTheme.typography.titleMedium)
-        customer?.optString("email")?.takeIf{it.isNotBlank()}?.let{Text(it)}
-        customer?.optString("phone")?.takeIf{it.isNotBlank()}?.let{Text(it)}
-        if(!pickup)Text(listOf("address","city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(", "))
-        order.optJSONArray("items")?.objects()?.forEach{Text(it.optInt("qty").toString()+" × "+it.optString("name"))}
+        Card(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text(order.optString("displayCode",order.optString("id")),style=MaterialTheme.typography.titleLarge)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    OrderStatusTag(order)
+                    Text(usd(order.optDouble("total",0.0)),style=MaterialTheme.typography.titleLarge)
+                }
+                Text(customer?.optString("name").orEmpty(),style=MaterialTheme.typography.titleMedium)
+                Text(orderDate(order)+" • "+(if(isPaid(order))"Paid" else "Payment not confirmed"))
+                Text(if(pickup)"Local pickup" else "Shipping")
+            }
+        }
+        OrderDetailSection("Customer & address",initiallyOpen=false){
+            Text(customer?.optString("name").orEmpty())
+            customer?.optString("email")?.takeIf{it.isNotBlank()}?.let{Text(it)}
+            customer?.optString("phone")?.takeIf{it.isNotBlank()}?.let{Text(it)}
+            if(!pickup)Text(listOf("address","city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(", "))
+        }
+        OrderDetailSection("Items • "+orderQuantity(order),initiallyOpen=false){
+            order.optJSONArray("items")?.objects()?.forEach{item->
+                Text(item.optInt("qty").toString()+" × "+item.optString("name"),style=MaterialTheme.typography.titleSmall)
+                item.optJSONObject("custom")?.let{custom->
+                    val safeKeys=listOf("scent","size","color","text","notes","optionSummary")
+                    safeKeys.forEach{k->orderText(custom,k).takeIf{it.isNotBlank()}?.let{Text(k.replaceFirstChar{c->c.uppercase()}+": "+it,style=MaterialTheme.typography.bodySmall)}}
+                }
+                HorizontalDivider()
+            }
+        }
         HorizontalDivider()
         if(!pickup){
             Text("Shipping & tracking",style=MaterialTheme.typography.titleLarge)
@@ -110,7 +130,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
             if(carrier=="Other"||carrier !in carriers)OutlinedTextField(if(carrier=="Other")"" else carrier,{carrier=it.ifBlank{"Other"}},label={Text("Carrier name")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
             OutlinedTextField(tracking,{tracking=it},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
             OutlinedButton(onClick={review(shippingFields(),"Save the tracking number without changing the order status?")},enabled=!busy&&!archived&&current!="shipped"&&trackingChanged&&tracking.isNotBlank()&&carrier.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Save tracking only")}
-            Button(onClick={review(shippingFields().put("status","shipped").put("shippedAt",Instant.now().toString()),"Mark this paid order shipped with "+carrier.trim()+" tracking "+tracking.trim()+"? The store will queue its normal shipment email if it has not already been sent.")},enabled=!busy&&canShip&&(current!="shipped"||trackingChanged),modifier=Modifier.fillMaxWidth()){Text(if(current=="shipped")"Update shipment tracking" else "Mark shipped & email customer")}
+            Button(onClick={review(shippingFields().put("status","shipped").apply{if(current!="shipped"||orderText(order,"shippedAt").isBlank())put("shippedAt",Instant.now().toString())},"Mark this paid order shipped with "+carrier.trim()+" tracking "+tracking.trim()+"? The store will queue its normal shipment email if it has not already been sent.")},enabled=!busy&&canShip&&(current!="shipped"||trackingChanged),modifier=Modifier.fillMaxWidth()){Text(if(current=="shipped")"Update shipment tracking" else "Mark shipped & email customer")}
             if(current=="shipped")Text("Already shipped. Editing tracking does not guarantee another email.",style=MaterialTheme.typography.bodySmall)
             if(originalTracking.isNotBlank()){
                 Text("Saved tracking: "+originalTracking)
@@ -135,6 +155,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
                 FilterChip(selected=current==next,onClick={if(current!=next)review(JSONObject().put("status",next),"Change order status to "+next+"? This does not issue a refund.")},enabled=!busy&&!archived,label={Text(next.replaceFirstChar{it.uppercase()})})
             }
         }
+        Text("Internal notes",style=MaterialTheme.typography.titleMedium)
         OutlinedTextField(notes,{if(it.length<=4000)notes=it},label={Text("Production notes")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,minLines=3)
         OutlinedButton(onClick={review(JSONObject().put("productionNotes",notes),"Save these internal production notes?")},enabled=!busy&&!archived&&notes!=orderText(order,"productionNotes"),modifier=Modifier.fillMaxWidth()){Text("Save production notes")}
         if(archived||current in listOf("shipped","picked_up","cancelled")){
