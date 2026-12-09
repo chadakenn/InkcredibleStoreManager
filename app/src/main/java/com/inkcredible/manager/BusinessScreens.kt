@@ -1,5 +1,14 @@
 package com.inkcredible.manager
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.platform.LocalContext
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -72,7 +81,7 @@ internal fun orderText(order:JSONObject,key:String):String =
 internal fun isArchived(order:JSONObject)=orderText(order,"archivedAt").isNotBlank()
 
 @Composable
-fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:(JSONObject)->Unit) {
+fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onRefreshTracking:()->Unit,onSave:(JSONObject)->Unit) {
     val customer=order.optJSONObject("customer")
     val pickup=order.optString("fulfillment")=="pickup" || customer?.optString("fulfillment")=="pickup"
     val current=order.optString("status","new")
@@ -86,14 +95,25 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
     var menu by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<JSONObject?>(null) }
     var prompt by remember { mutableStateOf("") }
+    val context=LocalContext.current
+    var scanNotice by remember { mutableStateOf("") }
+    val scanner=rememberLauncherForActivityResult(ScanContract()){result->
+        result.contents?.let{raw->
+            val value=raw.trim()
+            if(value.matches(Regex("[A-Za-z0-9 -]{8,80}"))){
+                tracking=value
+                scanNotice="Scanned barcode. Check it against the printed tracking number before saving."
+            }else scanNotice="This barcode is not a simple tracking number. Enter the printed number manually."
+        }
+    }
     val carriers=listOf("USPS","UPS","FedEx","DHL","Other")
     val canShip=!pickup&&!archived&&current!="cancelled"&&isPaid(order)&&tracking.isNotBlank()&&carrier.isNotBlank()
     val trackingChanged=carrier.trim()!=originalCarrier||tracking.trim()!=originalTracking
     fun review(fields:JSONObject,description:String){pending=fields;prompt=description}
     fun shippingFields()=JSONObject().put("trackingCarrier",carrier.trim()).put("trackingNumber",tracking.trim())
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Card(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(order.optString("displayCode",order.optString("id")),style=MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     OrderStatusTag(order)
@@ -108,7 +128,18 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
             Text(customer?.optString("name").orEmpty())
             customer?.optString("email")?.takeIf{it.isNotBlank()}?.let{Text(it)}
             customer?.optString("phone")?.takeIf{it.isNotBlank()}?.let{Text(it)}
-            if(!pickup)Text(listOf("address","city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(", "))
+            if(!pickup){
+                val street=customer?.optString("address").orEmpty()
+                val locality=listOf("city","state","zip").map{customer?.optString(it).orEmpty()}.filter{it.isNotBlank()}.joinToString(" ")
+                val address=listOf(customer?.optString("name").orEmpty(),street,locality).filter{it.isNotBlank()}.joinToString("\n")
+                Text(listOf(street,locality).filter{it.isNotBlank()}.joinToString("\n"))
+                OutlinedButton(onClick={
+                    val clip=ClipData.newPlainText("Shipping address",address)
+                    clip.description.extras=PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true)}
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                    Toast.makeText(context,"Shipping address copied",Toast.LENGTH_SHORT).show()
+                },enabled=street.isNotBlank()){Text("Copy shipping address")}
+            }
         }
         OrderDetailSection("Items • "+orderQuantity(order),initiallyOpen=false){
             order.optJSONArray("items")?.objects()?.forEach{item->
@@ -128,10 +159,31 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshTracking:()->Unit,onSave:
                 DropdownMenu(menu,{menu=false}){carriers.forEach{c->DropdownMenuItem(text={Text(c)},onClick={carrier=c;menu=false})}}
             }
             if(carrier=="Other"||carrier !in carriers)OutlinedTextField(if(carrier=="Other")"" else carrier,{carrier=it.ifBlank{"Other"}},label={Text("Carrier name")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
-            OutlinedTextField(tracking,{tracking=it},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
+            OutlinedTextField(tracking,{tracking=it;scanNotice=""},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
+            OutlinedButton(onClick={
+                runCatching{
+                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(listOf("CODE_128","CODE_39","ITF","CODABAR","CODE_93")).setPrompt("Scan the tracking barcode").setBeepEnabled(false).setOrientationLocked(false))
+                }.onFailure{scanNotice="Camera scanner unavailable. Enter the tracking number manually."}
+            },enabled=!busy&&!archived,modifier=Modifier.fillMaxWidth()){Text("Scan shipping barcode")}
+            if(scanNotice.isNotBlank())Text(scanNotice,style=MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick={review(shippingFields(),"Save the tracking number without changing the order status?")},enabled=!busy&&!archived&&current!="shipped"&&trackingChanged&&tracking.isNotBlank()&&carrier.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Save tracking only")}
             Button(onClick={review(shippingFields().put("status","shipped").apply{if(current!="shipped"||orderText(order,"shippedAt").isBlank())put("shippedAt",Instant.now().toString())},"Mark this paid order shipped with "+carrier.trim()+" tracking "+tracking.trim()+"? The store will queue its normal shipment email if it has not already been sent.")},enabled=!busy&&canShip&&(current!="shipped"||trackingChanged),modifier=Modifier.fillMaxWidth()){Text(if(current=="shipped")"Update shipment tracking" else "Mark shipped & email customer")}
-            if(current=="shipped")Text("Already shipped. Editing tracking does not guarantee another email.",style=MaterialTheme.typography.bodySmall)
+            if(current=="shipped"){
+                val email=order.optJSONObject("shipmentEmail")
+                val status=when(email?.optString("status")){
+                    "sent"->"Sent to email provider"
+                    "retrying"->"Failed attempt; retry scheduled"
+                    "skipped"->"Skipped by server"
+                    "pending"->"Pending"
+                    "disabled"->"Email sending disabled"
+                    "not_eligible"->"Not eligible for automatic email"
+                    else->"Status unavailable"
+                }
+                Text("Shipment email: "+status,style=MaterialTheme.typography.titleSmall)
+                email?.optString("sentAt")?.takeIf{it.isNotBlank()}?.let{Text("Accepted: "+it,style=MaterialTheme.typography.bodySmall)}
+                Text("Provider acceptance is not proof of inbox delivery. Editing tracking does not guarantee another email.",style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick=onRefreshEmail,enabled=!busy){Text("Refresh email status")}
+            }
             if(originalTracking.isNotBlank()){
                 Text("Saved tracking: "+originalTracking)
                 val trackingStatus=orderText(order,"trackingStatus")
