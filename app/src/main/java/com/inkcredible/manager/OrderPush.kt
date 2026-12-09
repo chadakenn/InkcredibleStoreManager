@@ -61,7 +61,7 @@ class OrderMessagingService:FirebaseMessagingService(){
         if(!push.acceptEvent(event))return
         push.channel()
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification=NotificationCompat.Builder(this,"paid_orders").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Inkcredible: New paid order").setContentText("Open Store Manager to view the order.").setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).build()
+        val notification=NotificationCompat.Builder(this,"paid_orders").setSmallIcon(R.drawable.ic_notification_cat).setContentTitle("Inkcredible: New paid order").setContentText("Open Store Manager to view the order.").setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).build()
         if(Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         NotificationManagerCompat.from(this).notify(event.hashCode(),notification)
     }

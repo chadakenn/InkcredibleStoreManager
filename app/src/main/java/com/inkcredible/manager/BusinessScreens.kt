@@ -3,6 +3,8 @@ package com.inkcredible.manager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,10 +23,26 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal fun isPaid(o: JSONObject)=o.optBoolean("paid") || (!o.isNull("stripeSessionId") && o.optString("stripeSessionId").isNotBlank())
 private fun usd(v:Double)=String.format(Locale.US,"$%.2f",v)
+private fun readableEmailDate(value:String):String=runCatching{
+    Instant.parse(value).atZone(ZoneId.of("America/New_York"))
+        .format(DateTimeFormatter.ofPattern("MMM d, yyyy 'at' h:mm a z",Locale.US))
+}.getOrDefault("Date unavailable")
+private fun carrierTrackingUrl(carrier:String,number:String):String? {
+    if(number.isBlank())return null
+    val encoded=Uri.encode(number.trim().replace(" ",""))
+    return when(carrier.trim().lowercase(Locale.US)){
+        "usps"->"https://tools.usps.com/go/TrackConfirmAction?tLabels="+encoded
+        "ups"->"https://www.ups.com/track?tracknum="+encoded
+        "fedex"->"https://www.fedex.com/fedextrack/?trknbr="+encoded
+        "dhl"->"https://www.dhl.com/us-en/home/tracking.html?submit=1&tracking-id="+encoded
+        else->null
+    }
+}
 @Composable
 fun SalesScreen(orders:List<JSONObject>,busy:Boolean,onRefresh:()->Unit) {
     val zone=ZoneId.of("America/New_York")
@@ -81,7 +99,7 @@ internal fun orderText(order:JSONObject,key:String):String =
 internal fun isArchived(order:JSONObject)=orderText(order,"archivedAt").isNotBlank()
 
 @Composable
-fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onRefreshTracking:()->Unit,onSave:(JSONObject)->Unit) {
+fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onSave:(JSONObject)->Unit) {
     val customer=order.optJSONObject("customer")
     val pickup=order.optString("fulfillment")=="pickup" || customer?.optString("fulfillment")=="pickup"
     val current=order.optString("status","new")
@@ -180,7 +198,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onRefreshT
                     else->"Status unavailable"
                 }
                 Text("Shipment email: "+status,style=MaterialTheme.typography.titleSmall)
-                email?.optString("sentAt")?.takeIf{it.isNotBlank()}?.let{Text("Accepted: "+it,style=MaterialTheme.typography.bodySmall)}
+                email?.optString("sentAt")?.takeIf{it.isNotBlank()}?.let{Text("Accepted: "+readableEmailDate(it),style=MaterialTheme.typography.bodySmall)}
                 Text("Provider acceptance is not proof of inbox delivery. Editing tracking does not guarantee another email.",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick=onRefreshEmail,enabled=!busy){Text("Refresh email status")}
             }
@@ -190,7 +208,20 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onRefreshT
                 if(trackingStatus.isNotBlank())Text("Tracking status: "+trackingStatus.replace('_',' '))
                 if(orderText(order,"deliveredAt").isNotBlank())Text("Delivered")
                 orderText(order,"trackingDetail").takeIf{it.isNotBlank()}?.let{Text(it)}
-                OutlinedButton(onClick=onRefreshTracking,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Refresh carrier tracking")}
+                val trackingUrl=carrierTrackingUrl(originalCarrier,originalTracking)
+                if(trackingUrl!=null){
+                    OutlinedButton(onClick={
+                        runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(trackingUrl)))}
+                            .onFailure{Toast.makeText(context,"No browser available. Copy the tracking number instead.",Toast.LENGTH_SHORT).show()}
+                    },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Track package on "+originalCarrier)}
+                }
+                OutlinedButton(onClick={
+                    val clip=ClipData.newPlainText("Tracking number",originalTracking)
+                    clip.description.extras=PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true)}
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                    Toast.makeText(context,"Tracking number copied",Toast.LENGTH_SHORT).show()
+                },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Copy tracking number")}
+                Text(if(trackingUrl!=null)"Opens the carrier's website. No paid tracking service." else "Use the copied number on your carrier's website.",style=MaterialTheme.typography.bodySmall)
             }
         } else {
             Text("Pickup instructions",style=MaterialTheme.typography.titleLarge)

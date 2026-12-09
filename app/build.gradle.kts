@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.inkcredible.manager"
     compileSdk = 35
-    defaultConfig { applicationId = "com.inkcredible.manager"; minSdk = 26; targetSdk = 35; versionCode = 6; versionName = "0.4.2" }
+    defaultConfig { applicationId = "com.inkcredible.manager"; minSdk = 26; targetSdk = 35; versionCode = 7; versionName = "0.4.3" }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
