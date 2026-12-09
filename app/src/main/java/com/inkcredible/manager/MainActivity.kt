@@ -66,6 +66,7 @@ fun StoreManager(api: StoreApi) {
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var duplicate by remember { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<JSONObject?>(null) }
+    var showArchivedOrders by remember { mutableStateOf(false) }
     var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
     fun clearSession() { settings=false; updateScreen=false; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; announcement=null; specialRules=emptyList(); screen="Home" }
@@ -178,22 +179,39 @@ fun StoreManager(api: StoreApi) {
                         SpecialsScreen(specialRules,busy,onSave={rules->perform{specialRules=api.saveSpecials(rules);message="Specials saved to the live store."}},onAnnouncement={open("Announcement")})
                     }
                     "OrderDetail" -> selectedOrder?.let { order ->
-                        OrderEditor(order,busy) { fields -> perform {
+                        OrderEditor(order,busy,onRefreshTracking={perform {
+                            val saved=api.refreshOrderTracking(order.getString("id"))
+                            orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
+                            selectedOrder=saved;message="Carrier tracking refreshed."
+                        }}) { fields -> perform {
                             val saved=api.patchOrder(order.getString("id"),fields)
                             orders=orders.map { if(it.optString("id")==saved.optString("id"))saved else it }
-                            selectedOrder=null; screen="Orders";message="Order updated."
+                            if(fields.has("archivedAt")){selectedOrder=null;screen="Orders";message=if(isArchived(saved))"Order archived." else "Order restored."}
+                            else {selectedOrder=saved;message=when {
+                                fields.optString("status")=="shipped" -> "Shipment saved. Customer email is handled by the store."
+                                fields.has("pickupReadyAt") -> "Pickup-ready status saved. Customer email is handled by the store."
+                                else -> "Order updated."
+                            }}
                         } }
                     }
                     "Orders" -> {
                         Text("Orders",style=MaterialTheme.typography.headlineMedium)
                         TextButton(onClick={open("Orders")},enabled=!busy){Text("Refresh")}
-                        if(orders.isEmpty()) Text("No orders returned.")
-                        LazyColumn(modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) { items(orders,key={it.getString("id")}) { order ->
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            FilterChip(selected=!showArchivedOrders,onClick={showArchivedOrders=false},label={Text("Active")})
+                            FilterChip(selected=showArchivedOrders,onClick={showArchivedOrders=true},label={Text("Archived")})
+                        }
+                        val visibleOrders=orders.filter{isArchived(it)==showArchivedOrders}
+                        if(visibleOrders.isEmpty()) Text(if(showArchivedOrders)"No archived orders." else "No active orders.")
+                        LazyColumn(modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) { items(visibleOrders,key={it.getString("id")}) { order ->
                             Card(onClick={selectedOrder=order;open("OrderDetail")},enabled=!busy) { Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                 Text(order.optString("displayCode",order.getString("id")),style=MaterialTheme.typography.titleMedium)
                                 Text("${order.optJSONObject("customer")?.optString("name").orEmpty()} • ${money(order.optDouble("total",0.0))}")
                                 Text("${order.optString("status").replace('_',' ')} • ${if(isPaid(order)) "Paid" else "Payment not confirmed"}")
-                                order.optJSONArray("items")?.objects()?.forEach { Text("${it.optInt("qty")} × ${it.optString("name")}") }
+                                order.optJSONArray("items")?.objects()?.take(3)?.forEach { Text("${it.optInt("qty")} × ${it.optString("name")}") }
+                                val itemCount=order.optJSONArray("items")?.length()?:0
+                                if(itemCount>3)Text("+ "+(itemCount-3)+" more items")
+                                Text("Manage order ›",color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=8.dp))
                             } }
                         } }
                     }
