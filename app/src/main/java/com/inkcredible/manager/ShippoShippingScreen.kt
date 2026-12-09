@@ -10,8 +10,7 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.util.Locale
 
-// Draft component. Intentionally not mounted in the order screen until the
-// authenticated sandbox API and server-side purchase protections are ready.
+// Standalone sandbox. Never changes a real order.
 internal data class ShippingParcel(
     val length: BigDecimal,
     val width: BigDecimal,
@@ -56,6 +55,11 @@ internal fun ShippoShippingScreen(
         Text("Test mode only", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
         Text("Sample shipments only. Test labels cannot be mailed. No real postage or order changes.", style = MaterialTheme.typography.bodySmall)
         Text("Package details", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = {
+            length = "8"; width = "6"; height = "2"; weight = "8"
+            requestedParcel = null; review = null
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Use sample 8 × 6 × 2 in / 8 oz") }
+        Text("For other packages, enter their actual measured size and weight.", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ParcelField("Length (in)", length, { length = it; requestedParcel = null; review = null }, !busy, Modifier.weight(1f))
             ParcelField("Width (in)", width, { width = it; requestedParcel = null; review = null }, !busy, Modifier.weight(1f))

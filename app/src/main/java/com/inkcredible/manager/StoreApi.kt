@@ -27,6 +27,22 @@ class StoreApi {
         token = response.getString("token").also { require(it.isNotBlank()) }
         return response.getJSONObject("user").optString("displayName", username)
     }
+    internal suspend fun shippoSandboxAvailable():Boolean {
+        val result=request("GET","/api/admin/shippo-sandbox")
+        return result.optBoolean("test") && result.optBoolean("enabled")
+    }
+    internal suspend fun shippoSandboxQuote(parcel:ShippingParcel):JSONObject {
+        val result=request("POST","/api/admin/shippo-sandbox/quote",JSONObject().put("parcel",JSONObject()
+            .put("length",parcel.length.toDouble()).put("width",parcel.width.toDouble())
+            .put("height",parcel.height.toDouble()).put("weight",parcel.weight.toDouble())))
+        check(result.optBoolean("test")){"Not a sandbox quote."}
+        return result
+    }
+    internal suspend fun shippoSandboxLabel(quoteId:String,rateId:String):JSONObject {
+        val result=request("POST","/api/admin/shippo-sandbox/label",JSONObject().put("quoteId",quoteId).put("rateId",rateId))
+        check(result.optBoolean("test")){"Not a sandbox label."}
+        return result
+    }
     suspend fun aiAvailable():Boolean = request("GET","/api/admin/listing-draft").optBoolean("enabled")
     suspend fun aiDraft(resolver:ContentResolver,uri:Uri,notes:String):JSONObject {
         val image=withContext(Dispatchers.IO){prepareAnalysisPhoto(resolver,uri)}
