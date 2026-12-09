@@ -162,7 +162,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onRefreshT
             OutlinedTextField(tracking,{tracking=it;scanNotice=""},label={Text("Tracking number")},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!archived,singleLine=true)
             OutlinedButton(onClick={
                 runCatching{
-                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(listOf("CODE_128","CODE_39","ITF","CODABAR","CODE_93")).setPrompt("Scan the tracking barcode").setBeepEnabled(false).setOrientationLocked(false))
+                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(listOf("CODE_128","CODE_39","ITF","CODABAR","CODE_93")).setPrompt("Scan the tracking barcode").setBeepEnabled(false).setCaptureActivity(TrackingCaptureActivity::class.java).setOrientationLocked(true))
                 }.onFailure{scanNotice="Camera scanner unavailable. Enter the tracking number manually."}
             },enabled=!busy&&!archived,modifier=Modifier.fillMaxWidth()){Text("Scan shipping barcode")}
             if(scanNotice.isNotBlank())Text(scanNotice,style=MaterialTheme.typography.bodySmall)

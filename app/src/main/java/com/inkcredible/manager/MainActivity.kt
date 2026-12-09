@@ -286,6 +286,18 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
     var confirm by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var photoError by remember { mutableStateOf("") }
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){ if(it!=null)photo=it }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ if(it)photo=cameraUri }
+    fun takePhoto(){
+        try {
+            photoError=""
+            val dir=File(context.cacheDir,"camera").apply{mkdirs()}
+            val file=File.createTempFile("product-",".jpg",dir)
+            cameraUri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file)
+            camera.launch(cameraUri!!)
+        } catch(e:Exception){photoError="Could not open camera. Choose a photo instead."}
+    }
+    val cameraPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted)takePhoto() else photoError="Camera permission denied. You can still choose a photo."
+    }
     var deleteConfirm by remember { mutableStateOf(false) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -296,7 +308,10 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         Text(if(duplicate)"Duplicate product" else if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
         AsyncImage(model=photo?:imageAddress(p?.optString("imageUrl").orEmpty()),contentDescription="Product photo preview",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button(onClick={ try { photoError=""; val dir=File(context.cacheDir,"camera").apply{mkdirs()}; val file=File.createTempFile("product-",".jpg",dir); cameraUri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file); camera.launch(cameraUri!!) } catch(e:Exception){photoError="Could not open camera. Choose a photo instead."} },enabled=!busy&&android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)!=null){Text("Take photo")}
+            Button(onClick={
+                if(androidx.core.content.ContextCompat.checkSelfPermission(context,android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED)takePhoto()
+                else cameraPermission.launch(android.Manifest.permission.CAMERA)
+            },enabled=!busy&&android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)!=null){Text("Take photo")}
             OutlinedButton(onClick={pick.launch("image/*")},enabled=!busy){Text("Choose photo")}
         }
         if(photoError.isNotBlank()) Text(photoError)
