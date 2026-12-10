@@ -179,7 +179,52 @@ fun StoreManager(api: StoreApi) {
                             DashboardTile("Announcement","Website banner",Icons.Default.Notifications,busy,Modifier.weight(1f)){open("Announcement")}
                             DashboardTile("Settings","Login & account",Icons.Default.Settings,busy,Modifier.weight(1f)){settings=true}
                         }
+                        OutlinedButton(onClick={perform {
+                            if(!api.shippoSandboxAvailable())error("Shippo sandbox is not enabled on the server.")
+                            screen="ShippoSandbox"
+                        }},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Shipping lab • Test only")}
                         Text("Version "+BuildConfig.VERSION_NAME+" • Live store connection • Review changes before saving",style=MaterialTheme.typography.labelSmall)
+                    }
+                    "ShippoSandbox" -> {
+                        var quoteId by remember { mutableStateOf("") }
+                        var quotes by remember { mutableStateOf<List<ShippingQuote>>(emptyList()) }
+                        var label by remember { mutableStateOf<JSONObject?>(null) }
+                        Column(Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            ShippoShippingScreen(busy,onQuote={parcel->
+                                perform {
+                                    quoteId="";quotes=emptyList();label=null
+                                    val result=api.shippoSandboxQuote(parcel)
+                                    val parsed=result.getJSONArray("rates").objects().map { rate ->
+                                        check(rate.getString("carrier")=="USPS" && rate.getString("currency")=="USD")
+                                        ShippingQuote(rate.getString("id"),rate.getString("carrier"),rate.getString("service"),rate.getString("amount").toBigDecimal())
+                                    }
+                                    quoteId=result.getString("quoteId")
+                                    quotes=parsed
+                                }
+                            },quotes=quotes,onReviewTestLabel={rate->
+                                perform {
+                                    val id=quoteId
+                                    check(id.isNotBlank() && rate in quotes){"Request fresh test rates."}
+                                    quoteId="";quotes=emptyList();label=null
+                                    label=api.shippoSandboxLabel(id,rate.id)
+                                    message="Test label generated. No live order changed."
+                                }
+                            })
+                            label?.let { result ->
+                                Card(Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                        Text("Test label ready",style=MaterialTheme.typography.titleMedium)
+                                        Text("Tracking (test): "+result.optString("trackingNumber"))
+                                        Text("Not valid for mailing. Nothing saved to a customer order.")
+                                        val url=android.net.Uri.parse(result.optString("labelUrl"))
+                                        OutlinedButton(onClick={
+                                            runCatching{activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,url))}
+                                                .onFailure{message="No PDF viewer available."}
+                                        },enabled=!busy && url.scheme=="https" && !url.host.isNullOrBlank(),modifier=Modifier.fillMaxWidth()){Text("Open test PDF")}
+                                    }
+                                }
+                            }
+                        }
                     }
                     "Products" -> {
                         var search by remember { mutableStateOf("") }
