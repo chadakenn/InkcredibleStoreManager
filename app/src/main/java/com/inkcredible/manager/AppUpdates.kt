@@ -40,7 +40,7 @@ private fun verifyApk(context:Context,file:File,version:Int){
     check(!before.isNullOrEmpty()&&!after.isNullOrEmpty()&&before.toSet()==after.toSet()){"Signing certificate mismatch. Do not install this update."}
 }
 @Composable
-fun UpdateDialog(api:StoreApi,initialUpdate:AppUpdate?=null,onClose:()->Unit){
+fun UpdateDialog(api:StoreApi,initialUpdate:AppUpdate?=null,onSessionExpired:()->Unit,onClose:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var update by remember{mutableStateOf(initialUpdate)}
@@ -54,7 +54,7 @@ fun UpdateDialog(api:StoreApi,initialUpdate:AppUpdate?=null,onClose:()->Unit){
             val m=api.appUpdate()
             update=m?.takeIf{it.versionCode>BuildConfig.VERSION_CODE}
             status=if(m==null)"No published release available." else if(update==null)"You have the latest version." else "Version ${m.versionName} is available."
-        }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"Could not check for updates."}finally{busy=false}}
+        }catch(e:CancellationException){throw e}catch(e:SessionExpired){onSessionExpired()}catch(e:Exception){status=e.message?:"Could not check for updates."}finally{busy=false}}
     }
     LaunchedEffect(Unit){if(initialUpdate==null)checkUpdate()}
     fun install(file:File){
@@ -85,7 +85,7 @@ fun UpdateDialog(api:StoreApi,initialUpdate:AppUpdate?=null,onClose:()->Unit){
                         withContext(Dispatchers.IO){try{verifyApk(context,file,m.versionCode)}catch(e:Exception){file.delete();throw e}}
                         verifiedFile=file;status="Verified. Confirm installation in Android."
                         install(file)
-                    }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"Update failed."}finally{busy=false}}
+                    }catch(e:CancellationException){throw e}catch(e:SessionExpired){onSessionExpired()}catch(e:Exception){status=e.message?:"Update failed."}finally{busy=false}}
                 }
             },modifier=Modifier.fillMaxWidth()){Text(if(verifiedFile!=null)"Install verified update" else "Update now")}
         }

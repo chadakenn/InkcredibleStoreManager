@@ -81,6 +81,7 @@ fun StoreManager(api: StoreApi) {
     var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
     fun clearSession() { settings=false; updateScreen=false; availableUpdate=null; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; orderFilter="all"; orderQuery=""; announcement=null; specialRules=emptyList(); screen="Home" }
+    fun expireSession() { clearSession(); message="Your session expired. Sign in again." }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
@@ -113,7 +114,7 @@ fun StoreManager(api: StoreApi) {
                 val newer=api.appUpdate()?.takeIf{it.versionCode>BuildConfig.VERSION_CODE}
                 if(api.sessionToken()==session)availableUpdate=newer
             } catch(e:CancellationException){throw e}
-            catch(e:SessionExpired){if(api.sessionToken()==null)clearSession()}
+            catch(e:SessionExpired){if(api.sessionToken()==null)expireSession()}
             catch(_:Exception){ /* Offline checks must not interrupt normal store work. */ }
         }
     }
@@ -133,9 +134,10 @@ fun StoreManager(api: StoreApi) {
             }
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).padding(horizontal=16.dp)) {
+        val loginScroll = if (user == null) Modifier.imePadding().verticalScroll(rememberScrollState()) else Modifier
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).padding(horizontal=16.dp).then(loginScroll)) {
             if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version "+BuildConfig.VERSION_NAME); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); TextButton(onClick={settings=false;availableUpdate?.let{offeredVersion=maxOf(offeredVersion,it.versionCode)};updateScreen=true}){Text("App updates")}; Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(enabled=!busy,onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
-            if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onClose={updateScreen=false})
+            if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onSessionExpired={expireSession()},onClose={updateScreen=false})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {
@@ -244,7 +246,15 @@ fun StoreManager(api: StoreApi) {
                     "Edit" -> {
                         val p=editing
                         key(p?.optString("id"),duplicate) {
-                            ProductEditor(p,busy,duplicate,onAiDraft={uri,notes->if(!api.aiAvailable()) error("AI listing drafts are not enabled on the store server yet."); api.aiDraft(resolver,uri,notes)},onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
+                            ProductEditor(p,busy,duplicate,onAiDraft={ uri, notes ->
+                                try {
+                                    if (!api.aiAvailable()) error("AI listing drafts are not enabled on the store server yet.")
+                                    api.aiDraft(resolver, uri, notes)
+                                } catch (e: SessionExpired) {
+                                    expireSession()
+                                    throw e
+                                }
+                            },onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
                                 if(photo!=null) fields.put("imageUrl",api.upload(resolver,photo))
                                 else if(duplicate && p!=null) p.optString("imageUrl").takeIf { it.isNotBlank() }?.let { fields.put("imageUrl",it) }
                                 if(duplicate && p!=null) {
