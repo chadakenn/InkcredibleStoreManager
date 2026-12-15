@@ -164,8 +164,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onSave:(JS
             order.optJSONArray("items")?.objects()?.forEach{item->
                 Text(item.optInt("qty").toString()+" × "+item.optString("name"),style=MaterialTheme.typography.titleSmall)
                 item.optJSONObject("custom")?.let{custom->
-                    val safeKeys=listOf("scent","size","color","text","notes","optionSummary")
-                    safeKeys.forEach{k->orderText(custom,k).takeIf{it.isNotBlank()}?.let{Text(k.replaceFirstChar{c->c.uppercase()}+": "+it,style=MaterialTheme.typography.bodySmall)}}
+                    itemDetails(custom).forEach { Text(it, style=MaterialTheme.typography.bodySmall) }
                 }
                 HorizontalDivider()
             }
