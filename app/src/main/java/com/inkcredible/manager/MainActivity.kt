@@ -344,7 +344,8 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if(!spoken.isNullOrBlank()) description=spoken
     }
-    val valid=name.isNotBlank()&&name.length<=120&&price.toDoubleOrNull()?.let { it.isFinite()&&it>=0&&it<=100000 }==true&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(photo!=null || (p!=null && (!duplicate || p.optString("imageUrl").isNotBlank())))
+    val hasOptions = (p?.optJSONArray("optionGroups")?.length() ?: 0) > 0
+    val valid=name.isNotBlank()&&name.length<=120&&validProductPrice(price,category,hasOptions)&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(photo!=null || (p!=null && (!duplicate || p.optString("imageUrl").isNotBlank())))
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text(if(duplicate)"Duplicate product" else if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
         AsyncImage(model=photo?:imageAddress(p?.optString("imageUrl").orEmpty()),contentDescription="Product photo preview",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)
@@ -363,6 +364,11 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         }
         OutlinedTextField(name,{name=it},label={Text("Product name")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(price,{price=it},label={Text("Price ($)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth(),enabled=!busy)
+        if (category == "Canvas" && !hasOptions) {
+            Text("The store sets a $35 base price for default canvas sizes. Enter 35, then edit the listing to change it.")
+        } else if (price.isNotBlank() && !validProductPrice(price,category,hasOptions)) {
+            Text("Enter $0.01 to $100,000 with at most two decimal places.")
+        }
         Box { OutlinedButton(onClick={menu=true},enabled=!busy){Text("Category: $category ▾")}; DropdownMenu(menu,{menu=false}) {categories.forEach { c -> DropdownMenuItem(text={Text(c)},onClick={category=c;menu=false}) } } }
         OutlinedTextField(quantity,{quantity=it},label={Text("Stock quantity (blank = made to order)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(tagline,{tagline=it},label={Text("Short tagline (optional)")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
@@ -399,5 +405,5 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         name=draft.optString("name").take(120);category=draft.optString("category").takeIf{it in categories}?:category;tagline=draft.optString("tagline");description=draft.optString("description");aiResult=null
     }){Text("Apply draft")}},dismissButton={TextButton(onClick={aiResult=null}){Text("Discard")}})}
     if(deleteConfirm) AlertDialog(onDismissRequest={deleteConfirm=false},title={Text("Permanently delete product?")},text={Text("This removes the listing from the live store. Use Hide instead if you may want it back.")},confirmButton={TextButton(onClick={deleteConfirm=false;onDelete()}){Text("Delete",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text("Cancel")}})
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).put("inventoryQuantity",quantity.toIntOrNull()?:JSONObject.NULL).put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).apply { setInventory(if (duplicate) null else p, quantity) }.put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
