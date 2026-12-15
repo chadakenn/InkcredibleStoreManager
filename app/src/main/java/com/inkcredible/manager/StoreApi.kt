@@ -68,7 +68,7 @@ class StoreApi {
         file.delete();tmp.delete()
         try{
             val url=BASE.toHttpUrl().resolve("/api/admin/app-update/"+update.versionCode+"/"+update.sha256)?:error("Invalid update URL")
-            val request=Request.Builder().url(url).header("Authorization","Bearer "+(token?:error("Sign in again."))).build()
+            val request=Request.Builder().url(url).header("Authorization","Bearer "+(token?:throw SessionExpired())).build()
             client.newCall(request).execute().use{r->
                 if(r.code==401){logout();throw SessionExpired()}
                 check(r.isSuccessful){"Update is unavailable. Check again."}
@@ -117,7 +117,7 @@ class StoreApi {
         val url = BASE.toHttpUrl().resolve(path) ?: error("Invalid address")
         require(url.scheme == "https" && url.host == BASE.toHttpUrl().host)
         val builder = Request.Builder().url(url).header("Accept","application/json").method(method,body)
-        if (auth) builder.header("Authorization", "Bearer ${token ?: error("Sign in again.")}")
+        if (auth) builder.header("Authorization", "Bearer ${token ?: throw SessionExpired()}")
         client.newCall(builder.build()).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(raw) }.getOrNull()

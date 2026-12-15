@@ -26,7 +26,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal fun isPaid(o: JSONObject)=o.optBoolean("paid") || (!o.isNull("stripeSessionId") && o.optString("stripeSessionId").isNotBlank())
+// The server confirms payment explicitly. A Checkout session can still be unpaid.
+internal fun isPaid(o: JSONObject) = o.opt("paid") == true
 private fun usd(v:Double)=String.format(Locale.US,"$%.2f",v)
 private fun readableEmailDate(value:String):String=runCatching{
     Instant.parse(value).atZone(ZoneId.of("America/New_York"))
@@ -163,8 +164,7 @@ fun OrderEditor(order:JSONObject,busy:Boolean,onRefreshEmail:()->Unit,onSave:(JS
             order.optJSONArray("items")?.objects()?.forEach{item->
                 Text(item.optInt("qty").toString()+" × "+item.optString("name"),style=MaterialTheme.typography.titleSmall)
                 item.optJSONObject("custom")?.let{custom->
-                    val safeKeys=listOf("scent","size","color","text","notes","optionSummary")
-                    safeKeys.forEach{k->orderText(custom,k).takeIf{it.isNotBlank()}?.let{Text(k.replaceFirstChar{c->c.uppercase()}+": "+it,style=MaterialTheme.typography.bodySmall)}}
+                    itemDetails(custom).forEach { Text(it, style=MaterialTheme.typography.bodySmall) }
                 }
                 HorizontalDivider()
             }

@@ -81,6 +81,7 @@ fun StoreManager(api: StoreApi) {
     var specialRules by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var announcement by remember { mutableStateOf<JSONObject?>(null) }
     fun clearSession() { settings=false; updateScreen=false; availableUpdate=null; vault.clear(); savedLogin=false; api.logout(); user=null; products=emptyList(); orders=emptyList(); editing=null; duplicate=false; selectedOrder=null; orderFilter="all"; orderQuery=""; announcement=null; specialRules=emptyList(); screen="Home" }
+    fun expireSession() { clearSession(); message="Your session expired. Sign in again." }
     fun perform(action: suspend () -> Unit) {
         if(busy) return
         busy=true; message=""
@@ -113,7 +114,7 @@ fun StoreManager(api: StoreApi) {
                 val newer=api.appUpdate()?.takeIf{it.versionCode>BuildConfig.VERSION_CODE}
                 if(api.sessionToken()==session)availableUpdate=newer
             } catch(e:CancellationException){throw e}
-            catch(e:SessionExpired){if(api.sessionToken()==null)clearSession()}
+            catch(e:SessionExpired){if(api.sessionToken()==null)expireSession()}
             catch(_:Exception){ /* Offline checks must not interrupt normal store work. */ }
         }
     }
@@ -133,9 +134,10 @@ fun StoreManager(api: StoreApi) {
             }
         }
     }, topBar={ Surface { Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) { if(user!=null) Image(painterResource(R.drawable.inkcredible_cat_logo),contentDescription="Inkcredible",modifier=Modifier.width(100.dp).height(48.dp),contentScale=ContentScale.Fit) else Text("Inkcredible",style=MaterialTheme.typography.headlineSmall); if(user!=null) IconButton(onClick={settings=true},enabled=!busy){Icon(Icons.Default.Settings,contentDescription="Settings")} } } }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).padding(horizontal=16.dp)) {
+        val loginScroll = if (user == null) Modifier.imePadding().verticalScroll(rememberScrollState()) else Modifier
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).padding(horizontal=16.dp).then(loginScroll)) {
             if(settings && user!=null) AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Version "+BuildConfig.VERSION_NAME); Text(if(savedLogin)"Fingerprint login enabled for this session." else "Enable fingerprint login to unlock this session without retyping your password."); Text("The store session expires after 12 hours. No password is saved."); HorizontalDivider(); TextButton(onClick={settings=false;availableUpdate?.let{offeredVersion=maxOf(offeredVersion,it.versionCode)};updateScreen=true}){Text("App updates")}; Text("New paid order alerts",style=MaterialTheme.typography.titleMedium); Text(if(pushEnabled)"Enabled on this phone" else "Off"); Text("Alerts contain no customer details. Enable only on your own device.",style=MaterialTheme.typography.bodySmall); if(pushMessage.isNotBlank())Text(pushMessage); if(push.configured()) { OutlinedButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33&&!push.permissionGranted())notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else enablePush()},enabled=!busy){Text(if(pushEnabled)"Refresh order alerts" else "Enable order alerts")}; if(pushEnabled)OutlinedButton(onClick={push.disableLocal();pushEnabled=false;perform{api.unregisterNotifications(push.deviceId());pushMessage="Order alerts disabled."}},enabled=!busy){Text("Disable order alerts")} } else Text("Push requires Firebase setup in the release build."); if(biometricMessage.isNotBlank())Text(biometricMessage); if(vault.available()&&!savedLogin) OutlinedButton(onClick={api.sessionToken()?.let { token -> vault.save(token,{savedLogin=true;biometricMessage="Fingerprint login enabled."},{biometricMessage=it}) }}){Text("Enable fingerprint login")}; if(savedLogin) OutlinedButton(onClick={vault.clear();savedLogin=false;biometricMessage="Saved session removed."}){Text("Disable fingerprint login")} }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}},dismissButton={TextButton(enabled=!busy,onClick={settings=false;push.disableLocal();pushEnabled=false;perform{try{if(push.configured())api.unregisterNotifications(push.deviceId())}catch(e:CancellationException){throw e}catch(_:Exception){};clearSession();message=""}}){Text("Sign out")}})
-            if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onClose={updateScreen=false})
+            if(updateScreen&&user!=null) UpdateDialog(api,initialUpdate=availableUpdate,onSessionExpired={expireSession()},onClose={updateScreen=false})
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.primary)
             if(user==null) {
@@ -244,7 +246,15 @@ fun StoreManager(api: StoreApi) {
                     "Edit" -> {
                         val p=editing
                         key(p?.optString("id"),duplicate) {
-                            ProductEditor(p,busy,duplicate,onAiDraft={uri,notes->if(!api.aiAvailable()) error("AI listing drafts are not enabled on the store server yet."); api.aiDraft(resolver,uri,notes)},onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
+                            ProductEditor(p,busy,duplicate,onAiDraft={ uri, notes ->
+                                try {
+                                    if (!api.aiAvailable()) error("AI listing drafts are not enabled on the store server yet.")
+                                    api.aiDraft(resolver, uri, notes)
+                                } catch (e: SessionExpired) {
+                                    expireSession()
+                                    throw e
+                                }
+                            },onDuplicate={duplicate=true},onDelete={if(p!=null) perform {api.deleteProduct(p.getString("id"));products=api.products();editing=null;screen="Products";message="Product removed."}}) { fields,photo -> perform {
                                 if(photo!=null) fields.put("imageUrl",api.upload(resolver,photo))
                                 else if(duplicate && p!=null) p.optString("imageUrl").takeIf { it.isNotBlank() }?.let { fields.put("imageUrl",it) }
                                 if(duplicate && p!=null) {
@@ -344,7 +354,8 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         val spoken=result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if(!spoken.isNullOrBlank()) description=spoken
     }
-    val valid=name.isNotBlank()&&name.length<=120&&price.toDoubleOrNull()?.let { it.isFinite()&&it>=0&&it<=100000 }==true&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(photo!=null || (p!=null && (!duplicate || p.optString("imageUrl").isNotBlank())))
+    val hasOptions = (p?.optJSONArray("optionGroups")?.length() ?: 0) > 0
+    val valid=name.isNotBlank()&&name.length<=120&&validProductPrice(price,category,hasOptions)&&(quantity.isBlank()||quantity.toIntOrNull()?.let{it in 0..1000000}==true)&&(photo!=null || (p!=null && (!duplicate || p.optString("imageUrl").isNotBlank())))
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text(if(duplicate)"Duplicate product" else if(p==null)"Add a product" else "Edit product",style=MaterialTheme.typography.headlineMedium)
         AsyncImage(model=photo?:imageAddress(p?.optString("imageUrl").orEmpty()),contentDescription="Product photo preview",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)
@@ -363,6 +374,11 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         }
         OutlinedTextField(name,{name=it},label={Text("Product name")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(price,{price=it},label={Text("Price ($)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth(),enabled=!busy)
+        if (category == "Canvas" && !hasOptions) {
+            Text("The store sets a $35 base price for default canvas sizes. Enter 35, then edit the listing to change it.")
+        } else if (price.isNotBlank() && !validProductPrice(price,category,hasOptions)) {
+            Text("Enter $0.01 to $100,000 with at most two decimal places.")
+        }
         Box { OutlinedButton(onClick={menu=true},enabled=!busy){Text("Category: $category ▾")}; DropdownMenu(menu,{menu=false}) {categories.forEach { c -> DropdownMenuItem(text={Text(c)},onClick={category=c;menu=false}) } } }
         OutlinedTextField(quantity,{quantity=it},label={Text("Stock quantity (blank = made to order)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),enabled=!busy)
         OutlinedTextField(tagline,{tagline=it},label={Text("Short tagline (optional)")},modifier=Modifier.fillMaxWidth(),enabled=!busy)
@@ -399,5 +415,5 @@ private fun ProductEditor(p: JSONObject?,busy: Boolean,duplicate:Boolean,onAiDra
         name=draft.optString("name").take(120);category=draft.optString("category").takeIf{it in categories}?:category;tagline=draft.optString("tagline");description=draft.optString("description");aiResult=null
     }){Text("Apply draft")}},dismissButton={TextButton(onClick={aiResult=null}){Text("Discard")}})}
     if(deleteConfirm) AlertDialog(onDismissRequest={deleteConfirm=false},title={Text("Permanently delete product?")},text={Text("This removes the listing from the live store. Use Hide instead if you may want it back.")},confirmButton={TextButton(onClick={deleteConfirm=false;onDelete()}){Text("Delete",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text("Cancel")}})
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).put("inventoryQuantity",quantity.toIntOrNull()?:JSONObject.NULL).put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Save to live store?")},text={Text("$name\n$category • ${money(price.toDoubleOrNull()?:0.0)}\n${if(hidden && !duplicate)"Hidden" else "Visible to customers"}\n${description.take(200)}")},confirmButton={TextButton(onClick={confirm=false;val fields=JSONObject().put("name",name.trim()).put("price",price.toDouble()).put("category",category).apply { setInventory(if (duplicate) null else p, quantity) }.put("tagline",tagline).put("description",description); if(p!=null && !duplicate) fields.put("hidden",hidden).put("featured",featured) else fields.put("art",when(category){"Pens"->"pen";"Stickers"->"sticker";"Car Freshies"->"freshie";else->"pack"});onSave(fields,photo)}){Text("Confirm save")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
