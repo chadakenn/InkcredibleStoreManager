@@ -26,7 +26,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal fun isPaid(o: JSONObject)=o.optBoolean("paid") || (!o.isNull("stripeSessionId") && o.optString("stripeSessionId").isNotBlank())
+// The server confirms payment explicitly. A Checkout session can still be unpaid.
+internal fun isPaid(o: JSONObject) = o.opt("paid") == true
 private fun usd(v:Double)=String.format(Locale.US,"$%.2f",v)
 private fun readableEmailDate(value:String):String=runCatching{
     Instant.parse(value).atZone(ZoneId.of("America/New_York"))
